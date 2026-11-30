@@ -54,6 +54,37 @@ async function basketballLeagues() {
 // midnight Eastern, and a dyno that missed a night.
 const LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 
+// ...unless a game older than that is still stuck in progress. CBBD
+// sometimes finishes a game days late: the Rady Children's Invitational
+// consolation and final (27 Nov 2026) were listed against a "TBD" opponent
+// and stayed in_progress past the next three nightly runs. When CBBD did
+// mark them final, with the real opponents, they were outside the window,
+// so no run ever fetched them. They held H2H week 4 open, and the 7-day
+// overdue rule would have dropped them unscored.
+//
+// So the window reaches back to the oldest game still in_progress, up to
+// LATE_RESULT_MS. It costs nothing extra: /games is fetched in 30-day
+// windows, so 14 days is still one call. The same start picks the weeks to
+// rescore, so a late final is banked the night it lands.
+//
+// in_progress ONLY, not every unfinished row. A game that tipped was
+// played, so its result is owed. A row still "scheduled" past its date is
+// usually a game that never happened (a stale listing, a bracket slot that
+// was not used); the prune and the overdue rule handle those. Widening for
+// one would also ask CBBD for regular-season games in late March, when the
+// only regular row left in the window may be that stale one: CBBD returns
+// none, the refresh 422s, and the job fails every night for two weeks.
+const LATE_RESULT_MS = 14 * 24 * 60 * 60 * 1000;
+async function lookbackStart(season, now) {
+    const base = new Date(now.getTime() - LOOKBACK_MS);
+    const oldest = await HoopsGame.findOne({
+        season,
+        status: 'in_progress',
+        startDate: { $gte: new Date(now.getTime() - LATE_RESULT_MS), $lt: base }
+    }, { startDate: 1, _id: 0 }).sort({ startDate: 1 }).lean();
+    return oldest ? new Date(oldest.startDate) : base;
+}
+
 // WHICH WEEKS TO SCORE — from the RESULTS, not from the calendar.
 //
 // Scoring only "this week" loses every Sunday game, permanently. The
@@ -72,8 +103,10 @@ const LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 // picks up a late result, a corrected roster and a missed night, and it
 // needs no reasoning about timezones at all. Re-scoring a week is free —
 // writeWeek replaces the entry rather than appending.
-async function weeksToScore(season, now) {
-    const since = new Date(now.getTime() - LOOKBACK_MS);
+//
+// `since` is the refresh's start (lookbackStart), read BEFORE the refresh:
+// after it, a late final is final and no longer widens anything.
+async function weeksToScore(season, now, since = new Date(now.getTime() - LOOKBACK_MS)) {
     const recent = await HoopsGame.distinct('week', {
         season, status: 'final', startDate: { $gte: since }
     });
@@ -151,9 +184,11 @@ async function runOnce(now, state) {
     //
     // At most one billable call per season type that can have results —
     // see seasonTypesToRefresh.
+    const starts = new Map();
     for (const season of [...new Set(leagues.map(l => l.season))]) {
         const end = now;
-        const start = new Date(now.getTime() - LOOKBACK_MS);
+        const start = await lookbackStart(season, now);
+        starts.set(season, start);
         const types = await seasonTypesToRefresh(season, start, end);
         for (const seasonType of types) {
             try {
@@ -181,7 +216,7 @@ async function runOnce(now, state) {
 
     for (const { league, season } of leagues) {
         try {
-            const which = await weeksToScore(season, now);
+            const which = await weeksToScore(season, now, starts.get(season));
             if (which.skip) {
                 skipped.push(`${league}: ${which.skip}`);
                 continue;
@@ -225,4 +260,4 @@ async function runOnce(now, state) {
     return { done, skipped, failed, summary };
 }
 
-module.exports = { run, JOB_NAME, LABEL, basketballLeagues, weeksToScore, seasonTypesToRefresh, LOOKBACK_MS, POSTSEASON_DISCOVERY_MS };
+module.exports = { run, JOB_NAME, LABEL, basketballLeagues, weeksToScore, seasonTypesToRefresh, lookbackStart, LOOKBACK_MS, LATE_RESULT_MS, POSTSEASON_DISCOVERY_MS };
