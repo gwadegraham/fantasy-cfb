@@ -1125,7 +1125,7 @@ function uhCaptainRuleNotice(openPicker, state, teamById) {
                 <li><b>Now:</b> you can change it until your <b>Captain’s own</b> team tips off.</li>
                 <li>You can only switch to a team that <b>hasn’t played yet</b> that week. Teams that have played are greyed out.</li>
                 <li>No pick? Your default still goes in at your first tip-off, and you can swap it until that team plays.</li>
-                <li><b>How the default is chosen:</b> your team with the best average points per game over the earlier weeks. Teams with no games yet rank last; with no history at all, it’s the first team on your roster.</li>
+                <li><b>How the default is chosen:</b> your team with the best average points per game over the earlier weeks.</li>
             </ul>
             ${defLine}
             <div class="cap-notice-actions">
