@@ -1033,7 +1033,7 @@ body.uh-drawer-open { overflow: hidden; }
 /* One-time notice: basketball's per-team Captain lock (userHome.js uhCaptainRuleNotice). Shell is the recap popup's. */
 .cap-notice-kicker { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cc-accent); margin: 0 2rem 0.35rem 0; }
 .cap-notice-title { font-size: 1.25rem; font-weight: 800; line-height: 1.25; color: var(--cc-text); margin: 0 0 0.8rem; }
-.cap-notice-title em { font-style: normal; color: var(--cc-interactive); }
+.cap-notice-title em { font-style: italic; }
 .cap-notice-list { margin: 0 0 1.1rem; padding-left: 1.1rem; color: var(--cc-muted-bright); font-size: 0.92rem; line-height: 1.5; }
 .cap-notice-list li { margin-bottom: 0.45rem; }
 .cap-notice-list b { color: var(--cc-text); }
