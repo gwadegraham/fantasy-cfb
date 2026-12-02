@@ -76,7 +76,8 @@ test('the basketball picker names the tip-off, the TBD days and the locked week'
     expect(text).toContain('vs BBB · Sat · TBD');
     expect(text).toContain('Week 1 is locked · Hoops Two is your 2× (default)');
     // The default for the week being picked, worded as the reminder words it.
-    expect(text).toContain('No pick yet — Hoops One goes in by default');
+    // Names the week: the line above it is about a different (locked) week.
+    expect(text).toContain('No Captain picked for Week 2 yet, so Hoops One goes in by default');
     expect(fetch).toHaveBeenCalledWith('/users/me/captain?season=2027', expect.anything());
 });
 

@@ -1324,7 +1324,7 @@ async function hydrateCaptain(user, activeYear) {
             : `<span class="cap-lock">Locks when your first team ${verb[0]} off</span>`;
         // The default this week, worded as the lock reminder words it.
         const autoT = state.teamId == null && state.autoTeamId != null ? teamById[state.autoTeamId] : null;
-        const autoLine = autoT ? `<span class="cap-lock">No pick yet — <b>${escapeHtml(autoT.school)}</b> goes in by default</span>` : '';
+        const autoLine = autoT ? `<span class="cap-lock">No Captain picked for Week ${state.week} yet, so <b>${escapeHtml(autoT.school)}</b> goes in by default</span>` : '';
         // Once the first team has tipped off (basketball), the default is
         // set: the Captain can move to a team still to play, not be cleared.
         const how = hoops && state.started
