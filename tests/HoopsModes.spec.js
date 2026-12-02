@@ -148,3 +148,38 @@ describe('the basketball lock reminder payload', () => {
         expect(p.tag).toBe('captain-lock-w3');
     });
 });
+
+describe('the per-team Captain lock', () => {
+    const { teamLockMs, weekLockMs } = require('../modules/hoops-modes');
+    const g = (homeId, awayId, startDate) => ({ homeId, awayId, startDate });
+    const MON = '2026-11-03T00:30:00.000Z', TUE = '2026-11-04T01:30:00.000Z', SAT = '2026-11-07T20:00:00.000Z';
+    const week = [g(1, 90, MON), g(91, 2, TUE), g(2, 92, SAT)];
+
+    test("a team's lock is its own first game, home or away", () => {
+        expect(teamLockMs(week, 2)).toBe(Date.parse(TUE));
+        expect(teamLockMs(week, 1)).toBe(Date.parse(MON));
+        expect(teamLockMs(week, 7)).toBeNull();
+    });
+
+    test("the week locks at the Captain's first game, not the manager's", () => {
+        expect(weekLockMs(week, [1, 2], 2)).toBe(Date.parse(TUE));
+        expect(weekLockMs(week, [1, 2], 1)).toBe(Date.parse(MON));
+    });
+
+    test('a Captain with no game locks at the first game, as before', () => {
+        expect(weekLockMs(week, [1, 2, 7], 7)).toBe(Date.parse(MON));
+    });
+
+    test('a game that has started or finished locks its team, whatever its stored date', () => {
+        // A game moved earlier can keep a stale later date.
+        const stale = [g(1, 90, MON), Object.assign(g(91, 2, SAT), { status: 'final' })];
+        expect(teamLockMs(stale, 2)).toBe(0);
+        expect(teamLockMs([Object.assign(g(91, 2, SAT), { status: 'postponed' })], 2)).toBe(Date.parse(SAT));
+        expect(teamLockMs([Object.assign(g(91, 2, SAT), { status: 'scheduled' })], 2)).toBe(Date.parse(SAT));
+    });
+
+    test('no Captain: the first game; no games: null', () => {
+        expect(weekLockMs(week, [1, 2], null)).toBe(Date.parse(MON));
+        expect(weekLockMs(week, [5], 5)).toBeNull();
+    });
+});

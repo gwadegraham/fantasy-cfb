@@ -87,7 +87,11 @@ const pushPrefsSchema = new mongoose.Schema({
 const captainReminderSchema = new mongoose.Schema({
     season: { type: Number, required: true },
     week: { type: Number, required: true },
-    sentAt: { type: Date, default: Date.now }
+    sentAt: { type: Date, default: Date.now },
+    // Basketball's Captain lock follows the Captain's own tip-off, so a
+    // changed Captain can move it: the lock this reminder counted down to,
+    // so a moved lock is reminded again (captain-reminder.js alreadySent).
+    lockAt: { type: Date, default: undefined }
 }, { _id: false });
 
 module.exports = { pushSubscriptionSchema, pushPrefsSchema, captainReminderSchema };

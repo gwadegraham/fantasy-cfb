@@ -72,10 +72,17 @@ function isDue(lockMs, nowMs, leadMs) {
 }
 
 // Has this manager already been reminded about (season, week)?
-// `sent` is the user's stored reminder log: [{ season, week }].
-function alreadySent(sent, season, week) {
+// `sent` is the user's stored reminder log: [{ season, week, lockAt? }].
+//
+// With `lockMs` (basketball, whose lock follows the Captain's own tip-off),
+// a reminder only counts if it was for THAT lock: a manager who changes
+// Captain moves the lock and is reminded again before the new one. A row
+// with no lockAt (football, or sent before the per-team lock) counts for
+// any lock, so nobody is reminded twice for a week on the change-over.
+function alreadySent(sent, season, week, lockMs) {
     return (sent || []).some(r =>
-        r && Number(r.season) === Number(season) && Number(r.week) === Number(week));
+        r && Number(r.season) === Number(season) && Number(r.week) === Number(week)
+        && (lockMs == null || r.lockAt == null || new Date(r.lockAt).getTime() === Number(lockMs)));
 }
 
 // "2 hours", "1.5 hours", "40 minutes" — how long until the pick locks,

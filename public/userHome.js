@@ -1085,6 +1085,60 @@ function uhTimeLeft(iso) {
     return d ? `${d}d ${h}h` : (h ? `${h}h ${m}m` : `${m}m`);
 }
 
+// One-time notice for the basketball per-team Captain lock (Dec 2026): the
+// rule changed mid-season, so each manager is told once, the first time
+// their basketball Captain picker loads. Per device (localStorage), like the
+// recap popup's gate; ?captainNotice=1 shows it again for testing. Styled
+// with the recap popup's shell (weekly-recap.css, loaded by the navbar).
+const CAPTAIN_RULE_NOTICE_KEY = 'cc_notice_captain_per_team_v1';
+function uhCaptainRuleNotice(openPicker) {
+    const force = new URLSearchParams(location.search).get('captainNotice') === '1';
+    try {
+        if (!force && window.localStorage.getItem(CAPTAIN_RULE_NOTICE_KEY) === '1') return false;
+        window.localStorage.setItem(CAPTAIN_RULE_NOTICE_KEY, '1');
+    } catch (e) { if (!force) return false; }   // no storage: never risk showing it every visit
+    if (document.querySelector('.cap-notice')) return false;
+    const el = document.createElement('div');
+    el.className = 'recap-popup-backdrop';
+    el.innerHTML = `
+        <div class="recap-popup cap-notice" role="dialog" aria-modal="true" aria-labelledby="cap-notice-title">
+            <button type="button" class="recap-popup-close" aria-label="Close">&times;</button>
+            <div class="cap-notice-kicker">Captain rule change</div>
+            <h2 class="cap-notice-title" id="cap-notice-title">Your Captain now locks when <em>it</em> plays</h2>
+            <ul class="cap-notice-list">
+                <li><b>Before:</b> your Captain locked as soon as <b>any</b> of your teams tipped off.</li>
+                <li><b>Now:</b> you can change it until your <b>Captain’s own</b> team tips off.</li>
+                <li>You can only switch to a team that <b>hasn’t played yet</b> that week. Teams that have played are greyed out.</li>
+                <li>No pick? Your default still goes in at your first tip-off, and you can swap it until that team plays.</li>
+            </ul>
+            <div class="cap-notice-actions">
+                <button type="button" class="cap-notice-btn is-primary" data-act="open">Open Captain</button>
+                <button type="button" class="cap-notice-btn" data-act="close">Got it</button>
+            </div>
+        </div>`;
+    const prevOverflow = document.body.style.overflow;
+    const lastFocused = document.activeElement;
+    const close = () => {
+        document.removeEventListener('keydown', onKey);
+        document.body.style.overflow = prevOverflow;
+        el.remove();
+        if (lastFocused && lastFocused.focus) { try { lastFocused.focus(); } catch (e) { /* gone */ } }
+    };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    el.addEventListener('click', (e) => {
+        if (e.target === el || e.target.closest('.recap-popup-close') || e.target.closest('[data-act="close"]')) return close();
+        if (e.target.closest('[data-act="open"]')) { close(); if (openPicker) openPicker(); }
+    });
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    document.body.appendChild(el);
+    void el.offsetWidth;   // reflow so the entrance transition runs
+    el.classList.add('is-in');
+    const primary = el.querySelector('[data-act="open"]');
+    if (primary) primary.focus();
+    return true;
+}
+
 async function hydrateCaptain(user, activeYear) {
     const tile = document.getElementById('uh-tile-captain');
     const hide = () => { if (tile) tile.hidden = true; };
@@ -1116,40 +1170,75 @@ async function hydrateCaptain(user, activeYear) {
     if (!(season.teams || []).length) return hide();
     if (tile) tile.hidden = false;
 
-    const slateBy = {};
-    (state.slate || []).forEach(x => { slateBy[x.teamId] = x.games || []; });
-    // API week 1 folds in the opening weekend, so a manager can hold a team that
-    // plays a full week before the rest — and then "Sat 2:30 PM" names two
-    // different Saturdays. Date the times when this week's slate straddles more
-    // than one weekend, the same rule the matchup card uses.
-    const datePlan = uhDatingPlan((state.slate || []).flatMap(x => (x.games || []).map(gm => gm.kickoff)));
-    // Which team actually closes the pick. The lock is the manager's EARLIEST
-    // kickoff, which on an opening-weekend roster is rarely the team they were
-    // looking at — so name it rather than leaving "your first team" to be
-    // guessed from a grid where every tile reads the same time.
-    const lockMs = state.lockAt ? Date.parse(state.lockAt) : NaN;
-    // Basketball names the locking teams itself: most of its tip-offs are TBD,
-    // so there is no kickoff on the slate for the lock to be matched against.
-    const hoops = state.sport === 'basketball';
-    const lockNames = (Array.isArray(state.lockTeamIds)
-        ? state.lockTeamIds.map(id => (teamById[id] || {}).school)
-        : (state.slate || [])
-            .filter(x => (x.games || []).some(gm => Date.parse(gm.kickoff) === lockMs))
-            .map(x => (teamById[x.teamId] || {}).school))
-        .filter(Boolean);
-    const verb = hoops ? ['tips', 'tip'] : ['kicks', 'kick'];
-    const lockWho = lockNames.length
-        ? `<b>${escapeHtml(uhAndList(lockNames))}</b> ${lockNames.length === 1 ? verb[0] : verb[1]} off`
-        : `your first team ${verb[0]} off`;
-    // A basketball lock set by TBD tip-offs (no locking team has a firm
-    // kickoff at the lock instant) is the start of their Eastern game day,
-    // not a tip — "11:00 PM Sunday when West Virginia tips off" read as wrong
-    // for a game played Monday. Say what the time actually is.
-    const lockTbd = hoops && lockNames.length && Array.isArray(state.lockTeamIds)
-        && !state.lockTeamIds.some(id => (slateBy[id] || []).some(gm => gm.kickoff && Date.parse(gm.kickoff) === lockMs));
-    const lockClause = lockTbd
-        ? `, midnight ET on game day for <b>${escapeHtml(uhAndList(lockNames))}</b> (tip time${lockNames.length === 1 ? '' : 's'} TBD)`
-        : ` when ${lockWho}`;
+    // Everything below is read off `state`, and basketball re-reads `state`
+    // after every pick (the lock follows the Captain), so it is derived again
+    // each time rather than computed once.
+    let slateBy, playedBy, datePlan, lockMs, hoops, lockNames, verb, lockWho, lockTbd, lockClause;
+    const derive = () => {
+        slateBy = {};
+        playedBy = {};
+        (state.slate || []).forEach(x => { slateBy[x.teamId] = x.games || []; playedBy[x.teamId] = !!x.played; });
+        // API week 1 folds in the opening weekend, so a manager can hold a team that
+        // plays a full week before the rest — and then "Sat 2:30 PM" names two
+        // different Saturdays. Date the times when this week's slate straddles more
+        // than one weekend, the same rule the matchup card uses.
+        datePlan = uhDatingPlan((state.slate || []).flatMap(x => (x.games || []).map(gm => gm.kickoff)));
+        // Which team actually closes the pick. Football's lock is the manager's
+        // EARLIEST kickoff, which on an opening-weekend roster is rarely the team
+        // they were looking at — so name it rather than leaving "your first team"
+        // to be guessed from a grid where every tile reads the same time.
+        lockMs = state.lockAt ? Date.parse(state.lockAt) : NaN;
+        // Basketball names the locking team itself — the Captain, since the
+        // per-team lock — and most of its tip-offs are TBD, so there is no
+        // kickoff on the slate for the lock to be matched against.
+        hoops = state.sport === 'basketball';
+        lockNames = (Array.isArray(state.lockTeamIds)
+            ? state.lockTeamIds.map(id => (teamById[id] || {}).school)
+            : (state.slate || [])
+                .filter(x => (x.games || []).some(gm => Date.parse(gm.kickoff) === lockMs))
+                .map(x => (teamById[x.teamId] || {}).school))
+            .filter(Boolean);
+        verb = hoops ? ['tips', 'tip'] : ['kicks', 'kick'];
+        lockWho = lockNames.length
+            ? `<b>${escapeHtml(uhAndList(lockNames))}</b> ${lockNames.length === 1 ? verb[0] : verb[1]} off`
+            : `your first team ${verb[0]} off`;
+        // A basketball lock set by TBD tip-offs (no locking team has a firm
+        // kickoff at the lock instant) is the start of their Eastern game day,
+        // not a tip — "11:00 PM Sunday when West Virginia tips off" read as wrong
+        // for a game played Monday. Say what the time actually is.
+        lockTbd = hoops && lockNames.length && Array.isArray(state.lockTeamIds)
+            && !state.lockTeamIds.some(id => (slateBy[id] || []).some(gm => gm.kickoff && Date.parse(gm.kickoff) === lockMs));
+        lockClause = lockTbd
+            ? `, midnight ET on game day for <b>${escapeHtml(uhAndList(lockNames))}</b> (tip time${lockNames.length === 1 ? '' : 's'} TBD)`
+            : ` when ${lockWho}`;
+    };
+    derive();
+    // Basketball: re-read the state for a week (the lock moves with the
+    // Captain, and two weeks can be open at once) and redraw.
+    let lastContainer = null;
+    const reload = async (week) => {
+        try {
+            const r = await fetch('/users/me/captain?season=' + encodeURIComponent(activeYear)
+                + (week != null ? '&week=' + encodeURIComponent(week) : ''), { headers: { Accept: 'application/json' } });
+            if (!r.ok) return false;
+            const next = await r.json();
+            if (!next || next.week == null) return false;
+            state = next;
+        } catch (e) { return false; }
+        derive();
+        // The tile's glance is the week that closes first, not whichever
+        // tab is showing.
+        const offered = Array.isArray(state.openWeeks) ? state.openWeeks : [];
+        if (!offered.length || Number(state.week) === Number(offered[0])) setGlance();
+        // The whole drawer, so the analytics under the grid are kept — and
+        // only if it is still the Captain drawer: every drawer shares one
+        // body, and the manager may have opened another during the re-read.
+        const title = document.getElementById('uh-drawer-title');
+        const drawer = document.getElementById('uh-drawer');
+        const elsewhere = drawer && (drawer.hidden || (title && title.textContent !== UH_DRAWERS.captain));
+        if (lastContainer && !elsewhere) uhDrawer.captain(lastContainer);
+        return true;
+    };
 
     const g = document.getElementById('uh-glance-captain');
     const setGlance = () => {
@@ -1191,7 +1280,15 @@ async function hydrateCaptain(user, activeYear) {
             + (t ? `<b>${escapeHtml(t.school)}</b> is your 2×${c.teamId == null ? ' (default)' : ''}` : 'no captain')
             + `</span>`;
     };
+    // Basketball: two weeks can be open at once — this week's, while its
+    // Captain has yet to play, and next week's.
+    const weekTabs = () => {
+        const open = Array.isArray(state.openWeeks) ? state.openWeeks : [];
+        if (!hoops || open.length < 2) return '';
+        return `<div class="cap-weeks">${open.map(w => `<button type="button" class="cap-week${Number(w) === Number(state.week) ? ' is-on' : ''}" data-week="${w}" aria-pressed="${Number(w) === Number(state.week)}">Week ${w}</button>`).join('')}</div>`;
+    };
     const paint = (container) => {
+        lastContainer = container;
         if (state.locked) {
             const t = state.teamId != null ? teamById[state.teamId] : null;
             // Basketball names its default (frozen at the reminder or the
@@ -1212,18 +1309,43 @@ async function hydrateCaptain(user, activeYear) {
         // The default this week, worded as the lock reminder words it.
         const autoT = state.teamId == null && state.autoTeamId != null ? teamById[state.autoTeamId] : null;
         const autoLine = autoT ? `<span class="cap-lock">No pick yet — <b>${escapeHtml(autoT.school)}</b> goes in by default</span>` : '';
-        container.innerHTML = `<p class="captain-note">Pick your <b>2×</b> for Week ${state.week}.</p><span class="cap-lock cap-how">Tap a team to make it your Captain. It saves right away. Tap it again to clear.</span>${currentLine()}${autoLine}${lockLine}
-            <div class="captain-grid">${(season.teams || []).map(t => `
-                <button type="button" class="captain-team${Number(state.teamId) === Number(t.id) ? ' is-captain' : ''}" data-team="${t.id}" aria-pressed="${Number(state.teamId) === Number(t.id)}">${tileBody(t)}</button>`).join('')}</div>`;
+        // Once the first team has tipped off (basketball), the default is
+        // set: the Captain can move to a team still to play, not be cleared.
+        const how = hoops && state.started
+            ? 'Tap a team that hasn’t played yet to make it your Captain. It saves right away.'
+            : 'Tap a team to make it your Captain. It saves right away. Tap it again to clear.';
+        container.innerHTML = `${weekTabs()}<p class="captain-note">Pick your <b>2×</b> for Week ${state.week}.</p><span class="cap-lock cap-how">${how}</span>${currentLine()}${autoLine}${lockLine}
+            <div class="captain-grid">${(season.teams || []).map(t => {
+                // A team that has already played this week can't be taken.
+                const played = hoops && playedBy[t.id];
+                return `
+                <button type="button" class="captain-team${Number(state.teamId) === Number(t.id) ? ' is-captain' : ''}${played ? ' is-played' : ''}" data-team="${t.id}" aria-pressed="${Number(state.teamId) === Number(t.id)}"${played ? ' disabled' : ''}>${tileBody(t)}${played ? '<span class="cap-played">Played</span>' : ''}</button>`;
+            }).join('')}</div>`;
+        container.querySelectorAll('.cap-week').forEach(btn => btn.addEventListener('click', () => {
+            const w = Number(btn.getAttribute('data-week'));
+            if (w !== Number(state.week)) reload(w);
+        }));
         container.querySelectorAll('.captain-team').forEach(btn => btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
             const teamId = Number(btn.getAttribute('data-team'));
             const next = Number(state.teamId) === teamId ? null : teamId;   // click current to clear
+            if (next == null && hoops && state.started) {
+                if (window.ccToast) ccToast.error('Your first team has tipped off — pick another team instead.');
+                return;
+            }
             try {
                 const res = await fetch('/users/me/captain', {
                     method: 'PATCH', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                     body: JSON.stringify({ season: state.season, week: state.week, teamId: next })
                 });
                 const data = await res.json();
+                if (res.status === 409 && hoops) {
+                    // The Captain, or the team tapped, tipped off between
+                    // load and click: the server's state says which.
+                    if (window.ccToast) ccToast.error(data.message || 'Captain is locked for this week.');
+                    await reload(state.week);
+                    return;
+                }
                 if (res.status === 409) {
                     // Kicked off between load and click — re-sync to the locked state.
                     state.locked = true;
@@ -1232,6 +1354,17 @@ async function hydrateCaptain(user, activeYear) {
                     return;
                 }
                 if (!res.ok) throw new Error(data.message || 'Could not set captain');
+                if (hoops) {
+                    // The lock follows the Captain: read it back. If the
+                    // re-read fails, still show the pick that was saved.
+                    if (window.ccToast) ccToast.success(next ? `Captain set: ${teamById[next].school}` : 'Captain cleared');
+                    if (await reload(state.week) === false) {
+                        state.teamId = next;
+                        if (next != null) state.autoTeamId = null;
+                        setGlance(); paint(container);
+                    }
+                    return;
+                }
                 state.teamId = next;
                 // Clearing a pick before the lock: the default is whatever
                 // the server would now pick, which a reload shows.
@@ -1299,6 +1432,9 @@ async function hydrateCaptain(user, activeYear) {
     // function has the week, the lock and the slate — a tap that landed while the
     // fetches were still in flight used to open an empty drawer.
     if (location.hash === '#captain') openDrawer('captain');
+    // The per-team lock is basketball's: tell each manager once (not over a
+    // picker they arrived at from the lock reminder — they're mid-task).
+    else if (state.sport === 'basketball') uhCaptainRuleNotice(() => openDrawer('captain'));
 }
 
 // Weekly Recap (#212) → Your Week tile. Glance shows the latest week's narrative;
