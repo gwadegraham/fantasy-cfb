@@ -362,8 +362,7 @@ function expectedH2H(managers, ids, weeks, winBonus, tieBonus, scheduleWeeks, ex
     // remaining games with the captain's doubled.
     const exactEntries = (m, w) => {
         const list = (m.byWeek || {})[w] || [];
-        const mult = captain && captain.enabled && !(captain.maxWeek && w > captain.maxWeek)
-            && !(captain.offWeeks && captain.offWeeks.has(Number(w))) ? (captain.multiplier || 2) : 1;
+        const mult = captain && captain.enabled && !(captain.maxWeek && w > captain.maxWeek) ? (captain.multiplier || 2) : 1;
         const fixed = m.captainWeek && m.captainWeek[w] !== undefined ? m.captainWeek[w] : undefined;
         const pick = mult > 1 ? captainIndex(list, fixed) : -1;
         const out2 = [];
@@ -423,7 +422,7 @@ function applyEngagement(managers, engagement, opts = {}) {
             ? opts.pinnedIds.filter(id => managers.some(m => m.userId === id))
             : managers.map(m => m.userId);
         const h = expectedH2H(managers, ids, weeks, eng.h2hWinBonus || 0, eng.h2hTieBonus || 0, opts.scheduleWeeks, !!opts.h2hExact,
-            { enabled: !!eng.captainEnabled, multiplier: eng.captainMultiplier, maxWeek: opts.captainMaxWeek, offWeeks: opts.captainOffWeeks });
+            { enabled: !!eng.captainEnabled, multiplier: eng.captainMultiplier, maxWeek: opts.captainMaxWeek });
         managers.forEach(m => {
             m.expH2H = h[m.userId] || 0;
             m.projectedFinal = Math.round(m.projectedFinal + m.expH2H);

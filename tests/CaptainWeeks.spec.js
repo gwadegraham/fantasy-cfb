@@ -19,7 +19,7 @@ const usersRouter = require('../routes/users');
 const scoringConfigRouter = require('../routes/scoringConfig');
 const captainWeeks = require('../modules/captain-weeks');
 const { captainFocusWeek } = require('../modules/captain');
-const { expectedCaptain, applyEngagement, expectedH2H } = require('../modules/standings-projection');
+const { expectedCaptain, applyEngagement } = require('../modules/standings-projection');
 const { captainFor } = require('../modules/game-fantasy');
 
 const { isConferenceChampionship, championshipWeek, armyNavyWeek, captainOffWeeks, ARMY_ID, NAVY_ID } = captainWeeks;
@@ -111,18 +111,6 @@ describe('consumers that take the set', () => {
         const m = [{ userId: 'a', projectedFinal: 0, byWeek }];
         applyEngagement(m, { captainEnabled: true, captainMultiplier: 2 }, { captainOffWeeks: new Set([14]) });
         expect(m[0].expCaptain).toBe(5);
-    });
-
-    test('the projected H2H matchup does not double the captain in an off week', () => {
-        // Both sides captain their best team. A: one team, 6 -> 12. B: eight
-        // 1-point teams, 8 -> 9. Doubled, A wins; undoubled (6 v 8), B does.
-        const a = { userId: 'a', byWeek: { 14: [{ teamId: BAMA, games: [{ winProb: 1, pointsIfWin: 6 }] }] } };
-        const b = { userId: 'b', byWeek: { 14: [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ teamId: id, games: [{ winProb: 1, pointsIfWin: 1 }] })) } };
-        const mk = u => (u === 'a' ? a : b);
-        const run = offWeeks => expectedH2H([mk('a'), mk('b')], ['a', 'b'], [14], 3, 0, undefined, true,
-            { enabled: true, multiplier: 2, offWeeks });
-        expect(run(undefined).a).toBeCloseTo(3);
-        expect(run(new Set([14])).b).toBeCloseTo(3);
     });
 
     test('the game page shows no captain multiplier in an off week', () => {

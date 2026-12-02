@@ -1019,11 +1019,8 @@ router.get('/h2h/:league/:season', async (req, res) => {
         const capEnabled = !!eng.captainEnabled;
         const capMult = eng.captainMultiplier || 2;
         const capCache = {};
-        // Football's no-Captain weeks (modules/captain-weeks.js).
-        const capOff = capEnabled && !isHoops ? await captainWeeks.captainOffWeeksFor(seasonNum, eng) : null;
         const captainOf = (id, w) => {
             if (!capEnabled) return null;
-            if (capOff && capOff.has(Number(w))) return null;
             const key = id + ':' + w;
             if (key in capCache) return capCache[key];
             const s = seasonById[id];
