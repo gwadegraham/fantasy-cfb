@@ -175,6 +175,17 @@
     z-index: 3;
 }
 .recap-popup-link:hover { text-decoration: underline; }
+/* A slide's own call to action (the season recap's "See the CFP bracket"):
+   a pill, since it is where the story sends you, not a footnote. */
+.recap-popup-link.recap-popup-cta {
+    padding: 0.6em 1.2em;
+    min-height: 44px;
+    box-sizing: border-box;
+    border-radius: var(--cc-r-pill);
+    background: var(--cc-interactive);
+    color: var(--cc-bg);
+}
+.recap-popup-link.recap-popup-cta:hover { text-decoration: none; filter: brightness(1.08); }
 
 /* ---------- Story carousel ---------- */
 .recap-story { max-width: 420px; padding: 2.4em 1.4em 1.5em; overflow: hidden; }
@@ -348,3 +359,21 @@
     .recap-slide-sub,
     .recap-slide .recap-popup-link { opacity: 1; animation: none !important; }
 }
+
+/* My Team's "Your week" drawer: the way back into the Regular Season Recap. */
+.recap-season-replay {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin: 0 0 0.9em;
+    padding: 0.6em 1em;
+    border: 1px solid var(--cc-border-2);
+    border-radius: var(--cc-r-md);
+    background: var(--cc-surface-2);
+    color: var(--cc-text);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.recap-season-replay:hover { background: var(--cc-surface-3); }

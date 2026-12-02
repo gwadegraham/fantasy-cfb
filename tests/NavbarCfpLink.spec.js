@@ -1,10 +1,11 @@
-// The CFP bracket link is Admin-only, so the gate IS the feature — a partial
-// that renders it for everyone is not a cosmetic slip, it puts a page showing a
-// projected twelve-team field in front of the whole league in September.
+// The CFP bracket link is for every member of a football league (Dec 2026).
+// It was Admin-only while the field was a September projection; the regular-
+// season recap now sends everyone there, so a link only Admins see would leave
+// that story pointing at a page nobody can find again.
 //
 // Rendered through ejs against the real views/partials/navbar.ejs rather than
 // asserted on a string, so a later refactor of the surrounding markup can't
-// quietly drop the `_role` check while a substring test still passes.
+// quietly drop or re-gate the link while a substring test still passes.
 
 const ejs = require('ejs');
 const fs = require('fs');
@@ -21,27 +22,8 @@ const render = (role) => ejs.render(template, {
 const ROLES = ['Admin', 'League Manager', 'Member', ''];
 
 describe('the CFP bracket nav link', () => {
-    test('is there for an Admin', () => {
-        expect(render('Admin')).toContain('href="/cfp-bracket"');
-    });
-
-    test.each(ROLES.filter(r => r !== 'Admin'))('is not there for %s', (role) => {
-        expect(render(role)).not.toContain('/cfp-bracket');
-    });
-
-    // A missing/!== comparison that happened to hide the link from everyone
-    // would pass every negative case above on its own.
-    test('exactly one role sees it', () => {
-        const seen = ROLES.filter(r => render(r).includes('/cfp-bracket'));
-        expect(seen).toEqual(['Admin']);
-    });
-
-    // The gate is Admin-only, tighter than the League Management link beside it,
-    // so a copy-paste of the wrong condition is the likely way to break this.
-    test('League Manager still gets its own link but not this one', () => {
-        const html = render('League Manager');
-        expect(html).toContain('href="/admin"');
-        expect(html).not.toContain('/cfp-bracket');
+    test.each(ROLES)('is there for role "%s"', (role) => {
+        expect(render(role)).toContain('href="/cfp-bracket"');
     });
 });
 
@@ -66,18 +48,18 @@ describe('the admin link follows the sport being viewed', () => {
     });
 });
 
-// #564: the bracket page is football-only, so an Admin viewing a basketball
-// league is not offered it.
+// #564: the bracket page is football-only, so nobody viewing a basketball
+// league is offered it.
 describe('the CFP bracket link follows the sport being viewed', () => {
-    const renderAs = (viewerSport) => ejs.render(template, {
-        user: { userId: 'u1', firstName: 'Garrett', role: 'Admin' }, viewerSport
+    const renderAs = (role, viewerSport) => ejs.render(template, {
+        user: { userId: 'u1', firstName: 'Garrett', role }, viewerSport
     }, { filename: NAVBAR });
 
-    test('hidden from an Admin viewing basketball', () => {
-        expect(renderAs('basketball')).not.toContain('/cfp-bracket');
+    test.each(['Admin', 'Member'])('hidden from %s viewing basketball', (role) => {
+        expect(renderAs(role, 'basketball')).not.toContain('/cfp-bracket');
     });
-    test('still there for an Admin viewing football', () => {
-        expect(renderAs('football')).toContain('href="/cfp-bracket"');
+    test.each(['Admin', 'Member'])('there for %s viewing football', (role) => {
+        expect(renderAs(role, 'football')).toContain('href="/cfp-bracket"');
     });
 });
 

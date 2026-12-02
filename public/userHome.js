@@ -1502,7 +1502,31 @@ async function hydrateRecap(user, activeYear) {
             const place = latest.rank != null ? ` · ${escapeHtml(ordinal(latest.rank))} ${window.ccRecap.movement(latest.rankDelta)}` : '';
             g.innerHTML = latest.narrative ? escapeHtml(latest.narrative) : `${escapeHtml(latest.label)}${place}`;
         }
-        uhDrawer.recap = (body) => { window.ccRecap.mountInline(body, data); };
+        // The Regular Season Recap, once the CFP field is set: a way back to
+        // the story after its one-time popup. Fetched alongside, never awaited
+        // here: the drawer must be wired the moment the tile shows, and the
+        // button joins an open drawer whenever the answer arrives.
+        let season = null, drawerBody = null;
+        const addReplay = () => {
+            if (!drawerBody || !season || !season.ready || drawerBody.querySelector('.recap-season-replay')) return;
+            // The drawer body is shared by every tile: only add to it while it
+            // still holds this recap card (mountInline's [recap-body]).
+            if (!drawerBody.querySelector('[recap-body]')) return;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'recap-season-replay';
+            btn.textContent = 'Regular Season Recap ▶';
+            btn.addEventListener('click', () => window.ccRecap.showSeasonPopup(season));
+            drawerBody.insertBefore(btn, drawerBody.firstChild);
+        };
+        uhDrawer.recap = (body) => {
+            window.ccRecap.mountInline(body, data);
+            drawerBody = body;
+            addReplay();
+        };
+        window.ccRecap.fetchSeasonRecap(user.league, activeYear, user._id)
+            .then(d => { season = d; addReplay(); })
+            .catch(() => { /* no replay button; the weekly card is unaffected */ });
 
         // Deep link from the "recap is ready" push (#recap), the same way the
         // Captain tile handles #captain — opened here rather than with the other

@@ -139,7 +139,11 @@
         const big = s.big != null ? `<div class="recap-slide-big ${s.tone || 'neutral'}">${escapeHtml(s.big)}</div>` : '';
         const text = s.text ? `<p class="recap-slide-text">${escapeHtml(s.text)}</p>` : '';
         const sub = s.sub ? `<div class="recap-slide-sub">${escapeHtml(s.sub)}</div>` : '';
-        const cta = (s.cta && ctaHref) ? `<a class="recap-popup-link" href="${ctaHref}">See all weeks →</a>` : '';
+        // A slide may carry its own link ({ href, label }); `true` is the
+        // weekly story's "See all weeks" back to My Team.
+        const cta = (s.cta && typeof s.cta === 'object' && s.cta.href)
+            ? `<a class="recap-popup-link recap-popup-cta" href="${escapeHtml(s.cta.href)}">${escapeHtml(s.cta.label || 'Open →')}</a>`
+            : (s.cta && ctaHref) ? `<a class="recap-popup-link" href="${ctaHref}">See all weeks →</a>` : '';
         const pose = mascotPose(s, recap, sport);
         const mascot = (pose && !logo && window.ccMascot)
             ? `<div class="recap-slide-mascot">${window.ccMascot.html({ sport, pose, size: 'full' })}</div>` : '';
@@ -159,22 +163,36 @@
     }
 
     function showPopup(data, userId) {
-        if (openEl) { openEl.remove(); document.removeEventListener('keydown', onKey); openEl = null; }   // never stack
         const recaps = (data && data.recaps) || [];
         if (!recaps.length) return;
-        lastFocused = document.activeElement;   // to restore on close
         const latest = recaps[recaps.length - 1];
         const slides = (latest.slides && latest.slides.length) ? latest.slides
             : [{ id: 'only', icon: 'flame', kicker: 'Weekly Recap', title: latest.label, text: latest.narrative, tone: 'neutral', cta: true }];
         const ctaHref = userId ? `/userHome?user=${encodeURIComponent(userId)}` : null;
+        openStory(slides, { ctaHref, recap: latest, league: data.league, label: 'Weekly recap' });
+    }
+
+    // The Regular Season Recap (modules/season-recap.js): the same story
+    // player, its slides straight from the server. Its own links ride on the
+    // slides, so there is no My Team CTA. The summary fields sit on `data`
+    // itself, so it doubles as the mascot's `recap` (rank / rankTie).
+    function showSeasonPopup(data) {
+        if (!data || !data.ready || !(data.slides || []).length) return;
+        openStory(data.slides, { ctaHref: null, recap: data, league: data.league, label: 'Regular season recap' });
+    }
+
+    function openStory(slides, opts) {
+        if (openEl) { openEl.remove(); document.removeEventListener('keydown', onKey); openEl = null; }   // never stack
+        lastFocused = document.activeElement;   // to restore on close
+        const ctaHref = opts.ctaHref, latest = opts.recap;
         // Dribbles only ever greets a basketball league's recap; everyone else gets Laces.
-        const sport = (window.ccLeague && window.ccLeague.sportOf && data.league)
-            ? window.ccLeague.sportOf(data.league) : 'football';
+        const sport = (window.ccLeague && window.ccLeague.sportOf && opts.league)
+            ? window.ccLeague.sportOf(opts.league) : 'football';
 
         const el = document.createElement('div');
         el.className = 'recap-popup-backdrop';
         el.innerHTML = `
-            <div class="recap-popup recap-story" role="dialog" aria-modal="true" aria-label="Weekly recap">
+            <div class="recap-popup recap-story" role="dialog" aria-modal="true" aria-label="${escapeHtml(opts.label || 'Recap')}">
                 <div class="recap-progress" aria-hidden="true">${slides.map(() => '<span></span>').join('')}</div>
                 <span class="recap-sr" aria-live="polite"></span>
                 <button type="button" class="recap-popup-close" aria-label="Close">&times;</button>
@@ -303,7 +321,54 @@
         if (!opts.force) localStorage.setItem(seenKeyFor(opts.league), recapWindowKey(now));
     }
 
-    window.ccRecap = { cardHtml, seenKeyFor, selectorHtml, fetchRecap, mountInline, showPopup, closePopup, maybeShowPopup, recapWindowKey, isRecapSeason, movement, ordinal, mascotPose };
+    // ---- Regular Season Recap popup ----------------------------------------
+    // Once per league and season, in December or January (the bowl season),
+    // as soon as the server says it is ready (the CFP bracket is stored).
+    // Football only: the route answers not-ready for a basketball league, and
+    // asking at all is skipped so a hoops page load costs nothing.
+    function isSeasonRecapWindow(date) {
+        const m = date.getMonth() + 1;
+        return m === 12 || m === 1;
+    }
+    // The football season a bowl-season date belongs to: December is that
+    // year's, January the year before's. It is what the seen-key stores, so a
+    // recap already seen is skipped without a request.
+    function bowlSeasonOf(date) {
+        return date.getMonth() === 0 ? date.getFullYear() - 1 : date.getFullYear();
+    }
+    const SEASON_SEEN_KEY = 'ccSeasonRecapSeen';
+    const seasonSeenKeyFor = (league) => SEASON_SEEN_KEY + ':' + (league || '');
+
+    async function fetchSeasonRecap(league, season, userId) {
+        const res = await fetch(
+            `/standings/season-recap/${encodeURIComponent(league)}/${encodeURIComponent(season)}/${encodeURIComponent(userId)}`,
+            { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return null;
+        return res.json();
+    }
+
+    // Returns true when it showed the story, so the caller holds the weekly
+    // popup back for this page load (it comes on the next one). `force`
+    // (?seasonRecap=1, or ?seasonRecap=<season>) skips the gate and the key.
+    async function maybeShowSeasonPopup(opts) {
+        opts = opts || {};
+        if ((opts.sport || sportOfLeague(opts.league)) === 'basketball') return false;
+        const now = new Date();
+        const key = seasonSeenKeyFor(opts.league);
+        if (!opts.force) {
+            if (!isSeasonRecapWindow(now)) return false;
+            try { if (localStorage.getItem(key) === String(bowlSeasonOf(now))) return false; } catch (e) { /* private mode: ask */ }
+        }
+        const data = await fetchSeasonRecap(opts.league, opts.season || 'latest', opts.userId);
+        // Not ready (no bracket yet): nothing burned, ask again next page.
+        if (!data || !data.ready) return false;
+        showSeasonPopup(data);
+        if (!opts.force) { try { localStorage.setItem(key, String(data.season)); } catch (e) { /* nowhere to remember it */ } }
+        return true;
+    }
+
+    window.ccRecap = { cardHtml, seenKeyFor, selectorHtml, fetchRecap, mountInline, showPopup, closePopup, maybeShowPopup, recapWindowKey, isRecapSeason, movement, ordinal, mascotPose,
+        fetchSeasonRecap, showSeasonPopup, maybeShowSeasonPopup, isSeasonRecapWindow, bowlSeasonOf, seasonSeenKeyFor };
 
     // App-wide auto-run: after the page's userState is in scope, offer the
     // weekly popup to the logged-in viewer (their own recap, not the profile
@@ -317,12 +382,24 @@
                 // the league you are not looking at is just confusing.
                 const league = (window.ccLeague && window.ccLeague.code())
                     || (meta.league === 'gg' ? 'graham-league' : 'claunts-league');
-                const force = new URLSearchParams(location.search).get('recapPopup') === '1';
-                window.ccRecap.maybeShowPopup({ league: league, userId: meta.userId, force: force });
+                const qs = new URLSearchParams(location.search);
+                const force = qs.get('recapPopup') === '1';
+                // The Regular Season Recap goes first; when it shows, the
+                // weekly story waits for the next page load rather than
+                // stacking on top of it. ?seasonRecap=1 forces it, and
+                // ?seasonRecap=2025 forces a past season's.
+                const sr = qs.get('seasonRecap');
+                const seasonForce = !!sr && sr !== '0';
+                window.ccRecap.maybeShowSeasonPopup({
+                    league: league, userId: meta.userId, force: seasonForce,
+                    season: /^\d{4}$/.test(sr || '') ? sr : null
+                }).catch(function () { return false; }).then(function (shown) {
+                    if (!shown) window.ccRecap.maybeShowPopup({ league: league, userId: meta.userId, force: force });
+                });
             } catch (e) { /* non-fatal */ }
         });
     }
 
     // Allow node/jest to exercise the pure gating helpers.
-    if (typeof module !== 'undefined' && module.exports) module.exports = { recapWindowKey, isRecapSeason };
+    if (typeof module !== 'undefined' && module.exports) module.exports = { recapWindowKey, isRecapSeason, isSeasonRecapWindow, bowlSeasonOf };
 })();
