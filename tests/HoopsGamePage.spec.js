@@ -20,6 +20,7 @@ const cbbd = require('../modules/cbbd-client');
 const leagueSelection = require('../modules/league-selection');
 const HoopsGame = require('../models/hoopsGame');
 const HoopsTeam = require('../models/hoopsTeam');
+const HoopsTorvikRank = require('../models/hoopsTorvikRank');
 const HoopsBoxScore = require('../models/hoopsBoxScore');
 const Franchise = require('../models/franchise');
 const Account = require('../models/account');
@@ -851,6 +852,18 @@ describe('preview (a game still to play)', () => {
         expect(p.preview.home).toMatchObject({ record: { w: 1, l: 1 }, roadRecord: { w: 1, l: 0 }, streak: { won: false, n: 1 } });
         expect(p.preview.home.last5.map(g => g.won)).toEqual([true, false]);
         expect(p.preview.away.record).toEqual({ w: 0, l: 1 });
+    });
+
+    // The tape's T-Rank comes through each side's team page: today's
+    // snapshot, not the preseason import.
+    test("each side carries today's T-Rank through to the preview", async () => {
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 6, teamId: 1, rank: 9, adjOE: 117, adjDE: 94 },
+            { season: SEASON, week: 6, teamId: 2, rank: 52, adjOE: 110, adjDE: 99 }
+        ]);
+        const p = await gamePage.build(500);
+        expect(p.preview.home.torvik).toEqual({ rank: 9, adjOE: 117, adjDE: 94, week: 6, current: true });
+        expect(p.preview.away.torvik).toMatchObject({ rank: 52, current: true });
     });
 
     test('win probability from both barthags, neutral floor', async () => {

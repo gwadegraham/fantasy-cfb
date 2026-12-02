@@ -19,6 +19,7 @@ const leagueSelection = require('../modules/league-selection');
 const HoopsGame = require('../models/hoopsGame');
 const HoopsTeam = require('../models/hoopsTeam');
 const HoopsApRank = require('../models/hoopsApRank');
+const HoopsTorvikRank = require('../models/hoopsTorvikRank');
 const HoopsTeamStats = require('../models/hoopsTeamStats');
 const Franchise = require('../models/franchise');
 const Account = require('../models/account');
@@ -254,6 +255,31 @@ describe('build', () => {
         const p = await teamPage.build(1, { season: SEASON });
         // adjOE 120 is behind UNC's 121; adjDE 90 is the best of the four.
         expect(p.preseason).toMatchObject({ rank: 1, oeRank: 2, deRank: 1, ratedTeams: 4, projectedRecord: '26-6' });
+    });
+
+    // The T-Rank chip's number: Torvik TODAY, not the October import.
+    test("torvik: today's snapshot when there is one, else the preseason import, flagged", async () => {
+        let p = await teamPage.build(1, { season: SEASON });
+        expect(p.torvik).toEqual({ rank: 1, adjOE: 120, adjDE: 90, week: null, current: false });
+        await HoopsTorvikRank.create(TEAMS.map((t, i) => ({ season: SEASON, week: 6, teamId: t.id, rank: [3, 1, 300, 40][i], adjOE: 119, adjDE: 93 })));
+        p = await teamPage.build(1, { season: SEASON });
+        expect(p.torvik).toEqual({ rank: 3, adjOE: 119, adjDE: 93, week: 6, current: true });
+        // The draft's preseason block is untouched.
+        expect(p.preseason.rank).toBe(1);
+    });
+
+    test("a past season never reads a snapshot as today's T-Rank", async () => {
+        await HoopsTorvikRank.create(TEAMS.map((t, i) => ({ season: SEASON, week: 6, teamId: t.id, rank: [3, 1, 300, 40][i] })));
+        const p = await teamPage.build(1, { season: SEASON, past: true });
+        expect(p.torvik).toMatchObject({ rank: 1, current: false });
+    });
+
+    test('a failed T-Rank read costs the current rank, not the page', async () => {
+        jest.spyOn(HoopsTorvikRank, 'aggregate').mockImplementation(() => { throw new Error('db down'); });
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const p = await teamPage.build(1, { season: SEASON });
+        expect(p.torvik).toMatchObject({ rank: 1, current: false });
+        expect(err.mock.calls.some(c => /current T-Rank not read/.test(c[0]))).toBe(true);
     });
 
     test('a team with no preseason numbers has no preseason block', async () => {

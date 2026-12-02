@@ -199,7 +199,7 @@
 
     function qChip(q) {
         if (!q) return '';
-        var tip = 'Q' + q.quadrant + (q.rank ? ': opponent ranked #' + q.rank + ' (T-Rank, then NET), adjusted for venue' : '')
+        var tip = 'Q' + q.quadrant + (q.rank ? ': opponent ranked #' + q.rank + ' (blended efficiency rank, then NET), adjusted for venue' : '')
             + (q.banked ? '' : '. As of today’s ranks');
         return '<span class="uh-hg-q q' + q.quadrant + '" title="' + esc(tip) + '">Q' + q.quadrant + '</span>';
     }

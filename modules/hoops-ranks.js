@@ -250,6 +250,35 @@ async function torvikRanks(season, week, preCount, weeks) {
     return { ranks: byTeam(rows), week: whole._id };
 }
 
+// Torvik's T-Rank as it stands NOW, for display: the newest whole snapshot
+// of the season, as {teamId: { rank, adjOE, adjDE, week }} for `teamIds`.
+// {} when the season has none (a past season, or before the job's first
+// run), and the page falls back to the preseason import.
+//
+// The newest week, not the week scoring is on: the job files tonight's pull
+// under the week still to tip, so the newest row is the freshest T-Rank —
+// what barttorvik.com shows today. The pages used to show the October
+// preseason import here, a month stale by December.
+async function latestTorvik(season, teamIds) {
+    const yr = Number(season);
+    const ids = (teamIds || []).map(Number).filter(Number.isFinite);
+    if (!Number.isFinite(yr) || !ids.length) return {};
+    const [preCount, weeks] = await Promise.all([
+        HoopsTeam.countDocuments({ season: yr, 'preseason.rank': { $type: 'number' } }),
+        torvikWeeks(yr, Number.MAX_SAFE_INTEGER)
+    ]);
+    const floor = preCount > 0 ? preCount * MIN_LIVE_COVERAGE : 1;
+    const whole = weeks.find(w => w.n >= floor);
+    if (!whole) return {};
+    const rows = await HoopsTorvikRank.find({ season: yr, week: whole._id, teamId: { $in: ids } },
+        { teamId: 1, rank: 1, adjOE: 1, adjDE: 1, _id: 0 }).lean();
+    const out = {};
+    for (const r of rows) {
+        out[String(r.teamId)] = { rank: r.rank, adjOE: r.adjOE ?? null, adjDE: r.adjDE ?? null, week: whole._id };
+    }
+    return out;
+}
+
 // Row counts of every Torvik week at or before `week`, newest first.
 function torvikWeeks(season, week) {
     return HoopsTorvikRank.aggregate([
@@ -333,7 +362,7 @@ async function ranksFor(season, week) {
 
 module.exports = {
     ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, netWeeks, latestNetWeek, rankOf,
-    torvikRanks, torvikWeeks,
+    torvikRanks, torvikWeeks, latestTorvik,
     _resetThinLog: () => thinLogged.clear(), MIN_LIVE_COVERAGE,
     FULLY_PRESEASON, FULLY_LIVE
 };

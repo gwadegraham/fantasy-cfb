@@ -100,7 +100,7 @@ test('no league selected: no roster lines at all', async () => {
 });
 
 // The names carry the AP poll; each side's Q chip carries the OPPONENT's
-// quadrant rank (T-Rank, then NET), so a Q1 beside an unranked name explains
+// quadrant rank (the blended scoring rank, then NET), so a Q1 beside an unranked name explains
 // itself.
 test("each side's Q chip names the opponent's quadrant rank", async () => {
     const p = payload();
@@ -110,8 +110,8 @@ test("each side's Q chip names the opponent's quadrant rank", async () => {
     const titles = Array.from(document.querySelectorAll('.hg-q')).map(n => n.getAttribute('title'));
     // Away (Texas) first: its Q2 is graded on Duke's #4; Duke's Q1 on Texas's #37.
     expect(titles).toEqual([
-        'Q2: opponent ranked #4 (T-Rank, then NET), adjusted for venue',
-        'Q1: opponent ranked #37 (T-Rank, then NET), adjusted for venue'
+        'Q2: opponent ranked #4 (blended efficiency rank, then NET), adjusted for venue',
+        'Q1: opponent ranked #37 (blended efficiency rank, then NET), adjusted for venue'
     ]);
     expect(Array.from(document.querySelectorAll('.hg-side .hg-nm')).map(n => n.textContent)).toEqual(['TEXAS', 'DUKE']);
 });
@@ -304,6 +304,7 @@ const prevSide = (o) => Object.assign({
     streak: { won: true, n: 2 },
     last5: [{ won: false, us: 77, them: 81, venue: 'home', opponent: 'ILL' }, { won: true, us: 74, them: 62, venue: 'away', opponent: 'FLA' }],
     preseason: { rank: 1, adjOE: 120.8, adjDE: 91 },
+    torvik: { rank: 1, adjOE: 120.8, adjDE: 91, week: 5, current: true },
     stats: { games: 10, pace: 66.5, ppg: 81.6, oppPpg: 63.6, efgPct: 56.7, tovPct: 16, orbPct: 30.8, ftRate: 38.2 },
     topScorers: [{ name: 'Cameron Boozer', position: 'F', ppg: 22.5, rpg: 10.2, apg: 4 }, { name: 'Cayden Boozer', position: 'G', ppg: 7.7, rpg: 2.3, apg: 2.9 }]
 }, o);
@@ -315,7 +316,7 @@ function upcoming(o) {
     p.away = Object.assign({}, p.away, { points: null, quadrant: 1, owner: { franchiseName: 'Cinderella Story' } });
     p.preview = Object.assign({
         home: prevSide(),
-        away: prevSide({ record: { w: 6, l: 1 }, preseason: { rank: 31, adjOE: 118.4, adjDE: 99.6 }, stats: null, topScorers: [] }),
+        away: prevSide({ record: { w: 6, l: 1 }, preseason: { rank: 31, adjOE: 118.4, adjDE: 99.6 }, torvik: { rank: 31, adjOE: 118.4, adjDE: 99.6, week: 5, current: true }, stats: null, topScorers: [] }),
         homeWinProb: 0.78, meetings: []
     }, o || {});
     return p;
@@ -467,11 +468,48 @@ test('tale of the tape: the better side marked; stats rows only when both sides 
     expect(rows()).toEqual(['T-Rank', 'Record', 'Conference', 'vs Q1', 'On the road', 'Offense', 'Defense']);
     const rank = document.querySelectorAll('.hg-preview .sp-vs')[0];
     expect(rank.querySelector('.r').className).toContain('edge');       // #1 beats #31: lower is better
-    expect(txt('.hg-preview h2')).toContain('season stats arrive after tip-off');
+    expect(txt('.hg-preview h2')).toContain('Season stats arrive after tip-off');
     const p = upcoming();
-    p.preview.away = prevSide({ preseason: { rank: 31 } });
+    p.preview.away = prevSide({ preseason: { rank: 31 }, torvik: { rank: 31, current: true } });
     await render(p);
     expect(rows()).toContain('Turnovers / 100');
+    expect(txt('.hg-preview h2')).toContain('Ratings and stats: this season');
+});
+
+// The tape's T-Rank, Offense and Defense are TODAY's (the newest weekly
+// snapshot), not the October preseason import — the bug: Duke read #1 in
+// December when Torvik had it #3. And no source name in the subtitle.
+test("tale of the tape: today's T-Rank, not the preseason import", async () => {
+    const p = upcoming();
+    p.preview.home = prevSide({ preseason: { rank: 1, adjOE: 120.8, adjDE: 91 }, torvik: { rank: 3, adjOE: 119.1, adjDE: 92.4, week: 6, current: true } });
+    await render(p);
+    const vs = Array.from(document.querySelectorAll('.hg-preview .sp-vs'));
+    const row = (name) => vs.find(r => r.querySelector('.mid').textContent === name);
+    expect(row('T-Rank').textContent).toContain('#3');
+    expect(row('T-Rank').textContent).not.toContain('#1');
+    expect(row('Offense').textContent).toContain('119.1');
+    expect(row('Defense').textContent).toContain('92.4');
+    expect(txt('.hg-preview h2')).not.toMatch(/Torvik/);
+});
+
+// One side in today's snapshot and one not: both sides show preseason, so
+// no row compares December with October.
+test('tale of the tape: a mixed pair falls back to preseason on both sides', async () => {
+    const p = upcoming();
+    p.preview.home = prevSide({ preseason: { rank: 1, adjOE: 120.8, adjDE: 91 }, torvik: { rank: 7, adjOE: 119.1, adjDE: 92.4, week: 6, current: true } });
+    p.preview.away = prevSide({ preseason: { rank: 31, adjOE: 118.4, adjDE: 99.6 }, torvik: { rank: 31, adjOE: 118.4, adjDE: 99.6, week: null, current: false } });
+    await render(p);
+    const rank = Array.from(document.querySelectorAll('.hg-preview .sp-vs')).find(r => r.querySelector('.mid').textContent === 'T-Rank');
+    expect(rank.textContent).toContain('#1');
+    expect(rank.textContent).not.toContain('#7');
+    expect(txt('.hg-preview h2')).toContain('Ratings: preseason');
+});
+
+test('tale of the tape: before any weekly snapshot, it says the ratings are preseason', async () => {
+    const p = upcoming();
+    p.preview.home = prevSide({ torvik: { rank: 1, adjOE: 120.8, adjDE: 91, week: null, current: false } });
+    await render(p);
+    expect(txt('.hg-preview h2')).toContain('Preseason ratings');
 });
 
 test('recent form: last five as W/L chips, with the streak', async () => {

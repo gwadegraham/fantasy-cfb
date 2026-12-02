@@ -16,7 +16,7 @@ const { dropStale } = require('./hoops-stale-duplicates');
 const HoopsTeamStats = require('../models/hoopsTeamStats');
 const roster = require('./hoops-roster');
 const franchiseRepo = require('./franchise-repo');
-const { ranksFor } = require('./hoops-ranks');
+const { ranksFor, latestTorvik } = require('./hoops-ranks');
 const hoopsAp = require('./hoops-ap');
 const { latestNet, clearNetCache } = require('./hoops-net');
 const { stylesFor } = require('./hoops-styles');
@@ -283,7 +283,7 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
             return null;
         });
 
-    const [listed, rated, confTeams, stats, owner, values, net, styles, turnover, captain] = await Promise.all([
+    const [listed, rated, confTeams, stats, owner, values, net, torvikNow, styles, turnover, captain] = await Promise.all([
         listedP,
         HoopsTeam.find({ season: yr, 'preseason.adjOE': { $type: 'number' } },
             { 'preseason.adjOE': 1, 'preseason.adjDE': 1, _id: 0 }).lean(),
@@ -294,6 +294,13 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
         ownerP,
         cfgP.then(doc => quadrantValues(league, doc)),
         latestNet(yr, [id]),
+        // A failed read costs today's T-Rank, not the page: the chip falls
+        // back to the preseason import.
+        // Not on a past season: its last snapshot is not "today".
+        past ? {} : latestTorvik(yr, [id]).catch(err => {
+            console.error(`hoops team page ${id}: current T-Rank not read: ${err.message}`);
+            return {};
+        }),
         // A failed tag read costs the tags, not the page, as in the pool.
         past ? { source: null, byTeam: {} } : stylesFor(yr, [id]).catch(err => {
             console.error(`hoops team page ${id}: style tags not read: ${err.message}`);
@@ -369,7 +376,8 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
                 // Beside the name: the AP poll in force at tip-off, as
                 // football shows (display only, modules/hoops-ap.js).
                 rank: hoopsAp.rankAt(apPolls, oppId, g.startDate || now),
-                // The rank the quadrant is graded on (T-Rank, then NET),
+                // The rank the quadrant is graded on (the Torvik/CBBD blend,
+                // then NET — modules/hoops-ranks.js),
                 // carried for the Q chip's tooltip — a Q1 against an
                 // opponent outside the AP poll needs its reason.
                 quadrantRank: Number.isFinite(oppRank) ? oppRank : null,
@@ -426,6 +434,14 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
             deRank: rankAmong(des, pre.adjDE, false),
             ratedTeams: rated.length
         } : null,
+        // Torvik's T-Rank TODAY (the newest weekly snapshot), else the
+        // preseason import, or null. What the T-Rank chip and the game
+        // preview's tape show. NOT the quadrant rank: scoring grades on a
+        // Torvik/CBBD blend, then the NET (modules/hoops-ranks.js), which
+        // each game carries as `quadrantRank`.
+        torvik: torvikNow[String(id)]
+            ? { ...torvikNow[String(id)], current: true }
+            : (pre.rank != null ? { rank: pre.rank, adjOE: pre.adjOE ?? null, adjDE: pre.adjDE ?? null, week: null, current: false } : null),
         // The official NCAA NET and its Quad records as ncaa.com shows them
         // today (#533), or null before it publishes. NOT the quadrants in
         // `games`: NCAA re-sorts its quadrants daily on the current NET,

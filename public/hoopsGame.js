@@ -112,14 +112,14 @@
     }
 
     // A side's Q chip. The numbers beside the names are the AP poll; the
-    // quadrant is graded on the OPPONENT's rank in a different list (T-Rank,
-    // then the NET), which the chip carries — hover, or a tap on a phone — so
-    // a Q1 against an unranked name explains itself.
+    // quadrant is graded on the OPPONENT's rank in a different list (the
+    // Torvik/CBBD blend, then the NET), which the chip carries — hover, or a
+    // tap on a phone — so a Q1 against an unranked name explains itself.
     function qChip(d, t) {
         var opp = t === d.home ? d.away : d.home;
         var qr = opp && opp.quadrantRank;
         var tip = kit.qtipAttrs(kit.quadrantLine(t.quadrant, d.quadrantValues, qr),
-            qr ? 'Q' + t.quadrant + ': opponent ranked #' + qr + ' (T-Rank, then NET), adjusted for venue' : '');
+            qr ? 'Q' + t.quadrant + ': opponent ranked #' + qr + ' (blended efficiency rank, then NET), adjusted for venue' : '');
         return '<span class="hg-q' + (t.quadrant === 1 ? ' q1' : '') + '"' + tip + '>Q' + t.quadrant + '</span>';
     }
 
@@ -424,14 +424,19 @@
     function tape(d) {
         var A = d.preview.away, H = d.preview.home;
         if (!A || !H) return '';
+        // Today's T-Rank and efficiencies only when BOTH sides have them;
+        // otherwise both sides' preseason numbers, so a row never marks an
+        // edge between December and October.
+        var cur = !!(A.torvik && A.torvik.current && H.torvik && H.torvik.current);
+        var rA = cur ? A.torvik : A.preseason, rH = cur ? H.torvik : H.preseason;
         var rows = [
-            ['T-Rank', A.preseason && A.preseason.rank, H.preseason && H.preseason.rank, 'low', function (v) { return '#' + v; }],
+            ['T-Rank', rA && rA.rank, rH && rH.rank, 'low', function (v) { return '#' + v; }],
             ['Record', A.record, H.record, null, rec],
             ['Conference', A.confRecord, H.confRecord, null, rec],
             ['vs Q1', A.q1Record, H.q1Record, null, rec],
             ['On the road', A.roadRecord, H.roadRecord, null, rec],
-            ['Offense', A.preseason && A.preseason.adjOE, H.preseason && H.preseason.adjOE, 'high', function (v) { return fixed(v, 1); }],
-            ['Defense', A.preseason && A.preseason.adjDE, H.preseason && H.preseason.adjDE, 'low', function (v) { return fixed(v, 1); }]
+            ['Offense', rA && rA.adjOE, rH && rH.adjOE, 'high', function (v) { return fixed(v, 1); }],
+            ['Defense', rA && rA.adjDE, rH && rH.adjDE, 'low', function (v) { return fixed(v, 1); }]
         ];
         if (A.stats && H.stats) {
             rows.push(['Points per game', A.stats.ppg, H.stats.ppg, 'high', function (v) { return fixed(v, 1); }]);
@@ -450,7 +455,9 @@
             out += vsRow(r[0], null, a == null ? '—' : r[4](a), h == null ? '—' : r[4](h),
                 typeof a === 'number' ? a : null, typeof h === 'number' ? h : null, r[3]);
         });
-        var src = A.stats && H.stats ? 'Ratings: Torvik preseason · stats: this season' : 'Torvik preseason ratings · season stats arrive after tip-off';
+        // No source name: players do not need to know where a number came from.
+        var src = A.stats && H.stats ? (cur ? 'Ratings and stats: this season' : 'Ratings: preseason · stats: this season')
+            : (cur ? 'Season stats arrive after tip-off' : 'Preseason ratings · season stats arrive after tip-off');
         return '<h2 class="sp-h">Tale of the tape<small>' + src + '</small></h2><div class="sp-card">' + out + '</div>';
     }
 

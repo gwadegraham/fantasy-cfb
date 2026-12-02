@@ -12,7 +12,7 @@
 
 const { useMongo } = require('./helpers/mongo');
 const {
-    ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, torvikRanks, _resetThinLog,
+    ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, torvikRanks, latestTorvik, _resetThinLog,
     FULLY_PRESEASON, FULLY_LIVE
 } = require('../modules/hoops-ranks');
 const HoopsRating = require('../models/hoopsRating');
@@ -574,6 +574,46 @@ describe('Torvik stays current: the weekly snapshot is the Torvik side', () => {
         expect(await torvikRanks('x', 1, 5)).toBeNull();
         expect(await torvikRanks(SEASON, 'x', 5)).toBeNull();
         expect(await torvikRanks(SEASON, 1, 0)).toEqual({ ranks: { 1: 5, 2: 4, 3: 3, 4: 2, 5: 1 }, week: 1 });
+    });
+});
+
+// What the T-Rank chip and the game preview show: Torvik TODAY. The pages
+// used to read the October preseason import, a month stale by December.
+describe('latestTorvik: the T-Rank to display', () => {
+    useMongo();
+    const field = () => HoopsTeam.create([1, 2, 3, 4, 5].map(id => ({ id, season: SEASON, school: `T${id}`, preseason: { rank: id } })));
+    const torvikWeek = (week, ranks, season = SEASON) =>
+        HoopsTorvikRank.create(ranks.map((r, i) => ({ season, week, teamId: i + 1, rank: r, adjOE: 100 + r, adjDE: 90 + r })));
+
+    test('the NEWEST whole snapshot, with its efficiencies and week', async () => {
+        await field();
+        await torvikWeek(1, [1, 2, 3, 4, 5]);
+        await torvikWeek(6, [5, 4, 3, 2, 1]);
+        expect(await latestTorvik(SEASON, [1, 5])).toEqual({
+            1: { rank: 5, adjOE: 105, adjDE: 95, week: 6 },
+            5: { rank: 1, adjOE: 101, adjDE: 91, week: 6 }
+        });
+    });
+
+    test('a thin newest week is passed over for the whole one before it', async () => {
+        await field();
+        await torvikWeek(5, [5, 4, 3, 2, 1]);
+        await HoopsTorvikRank.create({ season: SEASON, week: 6, teamId: 1, rank: 2 });
+        expect((await latestTorvik(SEASON, [1]))['1']).toMatchObject({ rank: 5, week: 5 });
+    });
+
+    test('{} with no snapshot, for another season, or unreadable input', async () => {
+        await field();
+        await torvikWeek(3, [5, 4, 3, 2, 1], SEASON - 1);
+        expect(await latestTorvik(SEASON, [1])).toEqual({});
+        expect(await latestTorvik('x', [1])).toEqual({});
+        expect(await latestTorvik(SEASON, [])).toEqual({});
+        expect(await latestTorvik(SEASON)).toEqual({});
+    });
+
+    test('a snapshot row with no efficiencies reads them as null', async () => {
+        await HoopsTorvikRank.create({ season: SEASON, week: 2, teamId: 1, rank: 7 });
+        expect(await latestTorvik(SEASON, [1])).toEqual({ 1: { rank: 7, adjOE: null, adjDE: null, week: 2 } });
     });
 });
 

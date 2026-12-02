@@ -74,12 +74,19 @@
         var q1 = done.filter(function (g) { return g.quadrant === 1; });
         var chips = '';
         if (d.net) chips += '<span class="sp-chip" title="NET: NCAA">NET <b>#' + esc(d.net.rank) + '</b></span>';
-        if (pre) {
-            // Two rankings, both named (#639): T-Rank grades the quadrants,
-            // the AP poll is the number beside every name and in the ESPN
-            // preview. Showing only T-Rank had "#8" here and "No. 15" below.
-            chips += '<span class="sp-chip ht-trank"' + kit.qtipAttrs('T-Rank sets the quadrants. AP is the poll.')
-                + '>T-Rank <b>#' + esc(pre.rank) + '</b> <i class="ht-info" aria-hidden="true">ⓘ</i></span>';
+        var tr = d.torvik;
+        if (tr && tr.rank != null) {
+            // Two rankings, both named (#639): T-Rank and the AP poll, the
+            // number beside every name and in the ESPN preview. T-Rank is
+            // TODAY's (the newest weekly snapshot) — it used to be the
+            // October preseason import, a month stale by December. Neither
+            // is what grades a quadrant (a Torvik/CBBD blend, then the NET),
+            // which each Q chip shows, so the tip no longer claims T-Rank
+            // sets them.
+            chips += '<span class="sp-chip ht-trank"'
+                + kit.qtipAttrs((tr.current ? 'T-Rank today.' : 'Preseason T-Rank.')
+                    + ' Quadrants use the rank shown on each Q chip. AP is the poll.')
+                + '>T-Rank <b>#' + esc(tr.rank) + '</b> <i class="ht-info" aria-hidden="true">ⓘ</i></span>';
         }
         if (d.apRank) chips += '<span class="sp-chip ht-ap">AP <b>#' + esc(d.apRank) + '</b></span>';
         if (pre && pre.projectedRecord) chips += '<span class="sp-chip">Torvik proj. <b>' + esc(pre.projectedRecord) + '</b></span>';
@@ -444,7 +451,8 @@
     }
 
     // The Q chip. The number beside the opponent's name is the AP poll; the
-    // quadrant is graded on a different rank (T-Rank, then the NET), so the
+    // quadrant is graded on a different rank (the Torvik/CBBD blend, then
+    // the NET), so the
     // chip carries that one — hover on a desktop, a tap on a phone — or a Q1
     // against a team outside the AP Top 25 is unexplained. The tap also says
     // what the quadrant means and pays (#639): the legend sat at the bottom
@@ -456,7 +464,7 @@
         var line = kit.quadrantLine(g.quadrant, d.quadrantValues, qr)
             + (isCaptain(d, g) && !g.final ? ' ' + d.captainMultiplier + '× as your Captain.' : '');
         var tip = kit.qtipAttrs(line,
-            qr ? 'Q' + g.quadrant + ': opponent ranked #' + qr + ' (T-Rank, then NET), adjusted for venue' : '');
+            qr ? 'Q' + g.quadrant + ': opponent ranked #' + qr + ' (blended efficiency rank, then NET), adjusted for venue' : '');
         return '<span class="ht-qt' + (g.quadrant === 1 ? ' q1' : '') + '"' + tip + '>Q' + g.quadrant
             + '<i class="ht-info" aria-hidden="true">ⓘ</i></span>';
     }

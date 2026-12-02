@@ -90,6 +90,8 @@ function previewSide(team, before) {
         last5: played.slice(-5).map(g => ({ won: g.us > g.them, us: g.us, them: g.them, venue: g.venue,
             opponent: g.opponent.abbreviation || g.opponent.school })),
         preseason: team.preseason,
+        // Today's T-Rank and efficiencies, else the preseason import's.
+        torvik: team.torvik || null,
         stats: s && s.games ? {
             games: s.games, pace: s.pace ?? null,
             ppg: per(s.team && s.team.points), oppPpg: per(s.opponent && s.opponent.points),
@@ -222,8 +224,8 @@ async function build(gameId, { league = null, viewerId = null, now = Date.now() 
             // Beside the name: the AP poll in force at tip-off, as football
             // shows (display only, modules/hoops-ap.js).
             rank: hoopsAp.rankAt(apPolls, teamId, game.startDate),
-            // The rank the OTHER side's quadrant is graded on (T-Rank, then
-            // NET) — the reason a Q1 can sit beside an unranked name.
+            // The rank the OTHER side's quadrant is graded on (the
+            // Torvik/CBBD blend, then NET) — the reason a Q1 can sit beside an unranked name.
             quadrantRank: Number.isFinite(rank) ? rank : null,
             // The official NCAA NET as ncaa.com shows it today (#533), or
             // null before it publishes. Today's, not the game's:
