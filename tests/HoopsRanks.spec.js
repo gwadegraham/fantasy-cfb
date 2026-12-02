@@ -12,7 +12,7 @@
 
 const { useMongo } = require('./helpers/mongo');
 const {
-    ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, torvikRanks, latestTorvik, _resetThinLog,
+    ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, torvikRanks, latestTorvik, torvikField, torvikInSeason, torvikFieldsForWeeks, torvikWeeks, _resetThinLog,
     FULLY_PRESEASON, FULLY_LIVE
 } = require('../modules/hoops-ranks');
 const HoopsRating = require('../models/hoopsRating');
@@ -624,6 +624,80 @@ describe('latestTorvik: the T-Rank to display', () => {
     test('carries barthag for the win probability', async () => {
         await HoopsTorvikRank.create({ season: SEASON, week: 2, teamId: 1, rank: 7, barthag: 0.91 });
         expect((await latestTorvik(SEASON, [1]))['1'].barthag).toBe(0.91);
+    });
+});
+
+// The whole field the projections rate games on.
+describe('torvikField and torvikFieldsForWeeks: the projections\' ratings', () => {
+    useMongo();
+    const field = () => HoopsTeam.create([1, 2, 3, 4, 5].map(id => ({ id, season: SEASON, school: `T${id}`, preseason: { rank: id } })));
+    // barthag tags the WEEK, so a test can tell which snapshot was read.
+    const snap = (week, n = 5) => HoopsTorvikRank.create([1, 2, 3, 4, 5].slice(0, n)
+        .map(id => ({ season: SEASON, week, teamId: id, rank: id, barthag: week / 100, adjOE: 110, adjDE: 95 })));
+
+    test('torvikField: the newest whole snapshot, every team', async () => {
+        await field();
+        await snap(2);
+        await snap(6);
+        const f = await torvikField(SEASON);
+        expect(f.week).toBe(6);
+        expect(Object.keys(f.byTeam)).toHaveLength(5);
+        expect(f.byTeam['3']).toEqual({ rank: 3, adjOE: 110, adjDE: 95, barthag: 0.06 });
+    });
+
+    test('torvikField: upToWeek caps it, a thin week is passed over, null with nothing whole', async () => {
+        await field();
+        await snap(2);
+        await snap(4, 1);
+        await snap(6);
+        expect((await torvikField(SEASON, { upToWeek: 5 })).week).toBe(2);
+        expect(await torvikField(SEASON, { upToWeek: 1 })).toBeNull();
+        expect(await torvikField('x')).toBeNull();
+    });
+
+    test('torvikFieldsForWeeks: each week its own snapshot, else the newest whole one before it', async () => {
+        await field();
+        await snap(2);
+        await snap(4);
+        const out = await torvikFieldsForWeeks(SEASON, [1, 2, 3, 4, 5, 5]);
+        expect(Object.keys(out).sort()).toEqual(['2', '3', '4', '5']);   // week 1: no snapshot reaches it
+        expect(await torvikFieldsForWeeks(SEASON, [1])).toEqual({});
+        expect(out['2']['1'].barthag).toBe(0.02);
+        expect(out['3']['1'].barthag).toBe(0.02);
+        expect(out['4']['1'].barthag).toBe(0.04);
+        expect(out['5']['1'].barthag).toBe(0.04);
+    });
+
+    test('torvikInSeason: null while the newest snapshot is week 1 (pre-tip), the field from week 2', async () => {
+        await field();
+        await snap(1);
+        expect(await torvikInSeason(SEASON)).toBeNull();
+        expect((await torvikField(SEASON)).week).toBe(1);
+        await snap(2);
+        expect((await torvikInSeason(SEASON)).week).toBe(2);
+    });
+
+    test('torvikFieldsForWeeks: teamIds limits the rows; a shared weeks answer is used as given', async () => {
+        await field();
+        await snap(2);
+        await snap(4);
+        const weeks = await torvikWeeks(SEASON, 99);
+        const out = await torvikFieldsForWeeks(SEASON, [3, 4], { teamIds: [1, '2', 'x'], weeks });
+        expect(Object.keys(out['3']).sort()).toEqual(['1', '2']);
+        expect(out['4']['2'].barthag).toBe(0.04);
+        // Handed weeks that stop at 2, week 4 reads week 2's snapshot.
+        const capped = await torvikFieldsForWeeks(SEASON, [4], { weeks: weeks.filter(w => w._id <= 2) });
+        expect(capped['4']['1'].barthag).toBe(0.02);
+    });
+
+    test('torvikFieldsForWeeks: a thin week falls back to the whole one before it; {} for no weeks or a bad season', async () => {
+        await field();
+        await snap(2);
+        await snap(3, 1);
+        expect((await torvikFieldsForWeeks(SEASON, [3]))['3']['1'].barthag).toBe(0.02);
+        expect(await torvikFieldsForWeeks(SEASON, [])).toEqual({});
+        expect(await torvikFieldsForWeeks(SEASON)).toEqual({});
+        expect(await torvikFieldsForWeeks('x', [3])).toEqual({});
     });
 });
 

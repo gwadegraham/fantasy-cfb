@@ -127,7 +127,9 @@ describe('Basketball page reads basketball mechanics', () => {
     it('game modes say they skip conference tournaments and March', () => {
         const html = hoopsPage(modes);
         expect(html).toContain('each regular-season week you');
-        expect(html).toContain('before your first team tips off');
+        // The per-team lock: until the Captain's own team tips off.
+        expect(html).toContain('change it until that team tips off');
+        expect(html).not.toContain('before your first team tips off');
         expect(html).not.toContain('kickoff');
     });
 });
@@ -177,8 +179,14 @@ describe('Football page matches the football engine', () => {
         const html = footballPage('claunts-league', {});
         expect(html).toContain('each regular-season week you');
         expect(html).toContain('before your first kickoff');
-        expect(html).toContain('No Captain in bowls or the CFP.');
+        expect(html).toContain('No Captain in Army–Navy week, bowls or the CFP.');
+        expect(html).not.toContain('conference championship week,');
         expect(html).not.toContain('tips off');
+    });
+
+    it('names title week when the league turns Captain off for it', () => {
+        const html = footballPage('graham-league', { engagement: Object.assign({}, modes, { captainChampWeek: false }) });
+        expect(html).toContain('No Captain in conference championship week, Army–Navy week, bowls or the CFP.');
     });
 });
 

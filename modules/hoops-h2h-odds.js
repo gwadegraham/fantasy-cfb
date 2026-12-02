@@ -17,17 +17,27 @@
 //
 // ---- which probability, for which game ----
 //
-//   a game NOT yet final   projectRemaining: the logit-calibrated per-game
-//                          odds, calibrated to the remaining-wins target that
-//                          blends the preseason rate with the record actually
-//                          played (K = 30). The same numbers the Standings
+//   a game still to play   projectRemaining, the same numbers the Standings
 //                          projection uses for that game, so the bar and the
-//                          projected finish cannot tell two stories.
-//   a FINAL game           projectHoopsTeam over the whole regular season:
-//                          the pre-season-calibrated odds — the retrospective
-//                          "pre-game odds" line on a finished card. Football's
-//                          retrospective line is the same kind of number (its
-//                          full-season projection, graded on today's poll).
+//                          projected finish cannot tell two stories. Once
+//                          the season has tipped (`current`): Torvik today,
+//                          uncalibrated. Before: preseason ratings calibrated
+//                          to the remaining-wins target (K = 30).
+//   a game UNDER WAY       (tipped, not final) the odds its week's snapshot
+//                          gave, as a final — not tonight's pull, which can
+//                          land mid-game and move the "pre-game" number (the
+//                          game page reads the same snapshot).
+//   a FINAL game           the odds as they stood before it tipped: both
+//                          sides' barthags from the Torvik snapshot its WEEK
+//                          was graded on (`weekly`, frozen before the week's
+//                          first tip), uncalibrated — the retrospective
+//                          "pre-game odds" line on a finished card. With no
+//                          snapshot for its week: projectHoopsTeam over the
+//                          whole regular season on preseason ratings, the
+//                          pre-season-calibrated odds (the old line).
+//
+// A game's odds use both sides from the SAME snapshot or neither: a side the
+// week's snapshot lacks sends the game back to the engine's number.
 //
 // Points-if-win and points-if-loss are graded on the caller's CURRENT rank
 // map (hoops-ranks ranksFor), the same map the engine grades on everywhere.
@@ -66,9 +76,14 @@ function put(out, week, teamId, gameId, entry) {
 //            week, homeId, awayId). Each gets an entry, projected or not.
 // ranks      { teamId: rank } — the current ranks.
 // cfg        the league's resolved scoring config.
-function hoopsProjByWeek({ teams, games, draftedIds, cardGames, ranks, cfg }) {
+// current    optional { teamId: { barthag } } — Torvik today.
+// weekly     optional { week: { teamId: { barthag } } } — the snapshot each
+//            week was graded on (hoops-ranks torvikFieldsForWeeks).
+// nowMs      "now", for telling a game under way from one still to come.
+function hoopsProjByWeek({ teams, games, draftedIds, cardGames, ranks, cfg, current, weekly, nowMs = Date.now() }) {
     const out = {};
-    const ctx = buildHoopsPoolContext(teams, { ranks, cfg });
+    const pre = buildHoopsPoolContext(teams, { ranks, cfg });
+    const ctx = current ? buildHoopsPoolContext(teams, { ranks, cfg, current }) : pre;
     const ids = new Set((draftedIds || []).map(String));
     const deduped = dedupeListings(games, teams);
     const byTeam = groupHoopsGamesByTeam(deduped.games, ids);
@@ -79,14 +94,26 @@ function hoopsProjByWeek({ teams, games, draftedIds, cardGames, ranks, cfg }) {
         const team = teamById[id];
         if (!team) return;
         const sched = byTeam[id] || [];
-        const full = projectHoopsTeam(team, sched, ctx, { perGame: true });
+        const full = projectHoopsTeam(team, sched, pre, { perGame: true });
         const live = projectRemaining(team, sched, ctx, { perGame: true });
         const remaining = new Set((live.perGame || []).map(pg => pg.gameId));
         const entry = (pg) => ({ winProb: pg.winProb, pointsIfWin: pg.pointsIfWin, pointsIfLoss: pg.pointsIfLoss });
-        // Finals keep the full-season (pre-game) number; everything still to
-        // play takes the remaining-schedule one.
-        (full.perGame || []).forEach(pg => { if (!remaining.has(pg.gameId)) put(out, pg.week, Number(id), pg.gameId, entry(pg)); });
-        (live.perGame || []).forEach(pg => put(out, pg.week, Number(id), pg.gameId, entry(pg)));
+        const gameById = {};
+        sched.forEach(g => { gameById[g.id] = g; });
+        // Finals take the odds their week's snapshot gave, else the
+        // full-season preseason number; everything still to play takes the
+        // remaining-schedule one.
+        (full.perGame || []).forEach(pg => {
+            if (remaining.has(pg.gameId)) return;
+            const p = weekOdds(Number(id), gameById[pg.gameId], weekly && weekly[pg.week], ctx.homeOdds);
+            put(out, pg.week, Number(id), pg.gameId, Object.assign(entry(pg), p === null ? {} : { winProb: p }));
+        });
+        (live.perGame || []).forEach(pg => {
+            const game = gameById[pg.gameId];
+            const tipped = game && game.startDate && new Date(game.startDate).getTime() <= nowMs;
+            const p = tipped ? weekOdds(Number(id), game, weekly && weekly[pg.week], ctx.homeOdds) : null;
+            put(out, pg.week, Number(id), pg.gameId, Object.assign(entry(pg), p === null ? {} : { winProb: p }));
+        });
     });
 
     // Card games the engine skipped, EXCEPT the ones it skips on purpose: a
@@ -107,6 +134,16 @@ function hoopsProjByWeek({ teams, games, draftedIds, cardGames, ranks, cfg }) {
         });
     });
     return out;
+}
+
+// A finished game's pre-game odds from its week's snapshot, or null when
+// the snapshot lacks either side.
+function weekOdds(teamId, game, field, homeOdds) {
+    if (!game || !field) return null;
+    const oppId = Number(game.homeTeamId) === teamId ? game.awayTeamId : game.homeTeamId;
+    const mine = field[String(teamId)], theirs = field[String(oppId)];
+    if (!mine || !theirs) return null;
+    return teamWinProb(mine.barthag, theirs.barthag, venueOfGame(teamId, game), homeOdds);
 }
 
 // One game the engine did not project, priced by the engine's own pieces.

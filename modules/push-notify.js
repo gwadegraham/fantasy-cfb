@@ -36,6 +36,7 @@ const seasons = require('./active-season');
 const scoringModule = require('./scoring');
 const { engagementForSeason } = require('./scoring-defaults');
 const { captainFocusWeek, autoCaptainTeamId, captainForWeek, captainWeeklyBonus, resolveCaptain } = require('./captain');
+const captainWeeks = require('./captain-weeks');
 const { isDue, alreadySent, buildCaptainReminderPayload, leadMsFor } = require('./captain-reminder');
 const pushDelivery = require('./push-delivery');
 const { alreadyNoticed, latestRecap, buildRecapNoticePayload } = require('./recap-notice');
@@ -475,7 +476,9 @@ async function notifyFinals(gameIds) {
                 // Captain that season.
                 const eng = engagementForSeason(cfg.engagementBySeason, season);
                 let captainId = null;
-                if (eng.captainEnabled && game.seasonType !== 'postseason') {
+                // Not in a no-Captain week (modules/captain-weeks.js).
+                if (eng.captainEnabled && game.seasonType !== 'postseason'
+                    && !(await captainWeeks.captainOffWeeksFor(season, eng)).has(Number(game.week))) {
                     const prior = ((entry && entry.weeklyScore) || [])
                         .filter(w => w.season !== 'postseason' && Number(w.week) < Number(game.week));
                     captainId = resolveCaptain(entry && entry.captains, game.week, (entry && entry.teams) || [], prior);
@@ -789,6 +792,7 @@ async function notifyFootballCaptainLocks(now) {
         // Captain is per-league, so resolve each league's config once rather
         // than once per manager.
         const captainByLeague = new Map();
+        const offWeeksByLeague = new Map();
         async function captainOn(league) {
             if (captainByLeague.has(league)) return captainByLeague.get(league);
             let on = false;
@@ -825,7 +829,11 @@ async function notifyFootballCaptainLocks(now) {
             if (!roster.length) continue;
 
             const teamIds = roster.map(t => Number(t.id));
-            const focus = captainFocusWeek(games, teamIds, now, CAPTAIN_WEEK_GRACE_MS);
+            // No-Captain weeks get no reminder: the focus skips past them.
+            if (!offWeeksByLeague.has(user.league)) {
+                offWeeksByLeague.set(user.league, await captainWeeks.captainOffWeeksForLeague(user.league, season));
+            }
+            const focus = captainFocusWeek(games, teamIds, now, CAPTAIN_WEEK_GRACE_MS, offWeeksByLeague.get(user.league));
             if (!focus) continue;                                   // season out of reach
             // Their own lead, not a global one.
             if (!isDue(focus.first, now, leadMsFor(user.pushPrefs))) continue;
@@ -886,10 +894,10 @@ async function notifyFootballCaptainLocks(now) {
 
 // The same reminder on every basketball league that plays Captain.
 //
-// Football's pass, fed by basketball: the lock is the manager's first TIP-OFF
-// of the week from `hoopsgames`, a TBD tip locks at the start of its Eastern
-// day, and the week offered is the first one not yet locked (see
-// modules/hoops-modes.js for both). The ledger is the same per-franchise
+// Football's pass, fed by basketball: the lock is the CAPTAIN'S OWN tip-off
+// of the week from `hoopsgames` (the per-team lock, Dec 2026), a TBD tip
+// locks at the start of its Eastern day, and a changed Captain that moves
+// the lock is reminded again (see modules/hoops-modes.js). The ledger is the same per-franchise
 // captainReminders, which is per league — a basketball reminder for week 3
 // never silences the football one.
 //
@@ -899,7 +907,7 @@ async function notifyHoopsCaptainLocks(now) {
     try {
         const League = require('../models/league');
         const HoopsTeam = require('../models/hoopsTeam');
-        const { seasonModeWeeks, captainGames, captainFocus } = require('./hoops-modes');
+        const { seasonModeWeeks, captainGames } = require('./hoops-modes');
         const { rosterIds } = require('./hoops-scoring-pass');
         const hoopsCaptain = require('./hoops-captain');
 
@@ -937,10 +945,14 @@ async function notifyHoopsCaptainLocks(now) {
                 if (!teamIds.length) continue;
 
                 const games = await captainGames(season, teamIds, weeks);
-                const focus = captainFocus(games, teamIds, now);
+                // The lock is the Captain's own tip-off (hoops-modes.js
+                // weekLockMs), and two weeks can be open at once — this
+                // week's, while its Captain has yet to play, and next week's.
+                // Remind for the first open week whose lock is due.
+                const focus = hoopsCaptain.weekStates(games, entry, teamIds, now)
+                    .find(s => s.open && isDue(s.lockAt, now, leadMsFor(user.pushPrefs))
+                        && !alreadySent(user.captainReminders, season, s.week, s.lockAt));
                 if (!focus) continue;
-                if (!isDue(focus.first, now, leadMsFor(user.pushPrefs))) continue;
-                if (alreadySent(user.captainReminders, season, focus.week)) continue;
 
                 due++;
                 // A default already frozen (an earlier reminder) is named as
@@ -958,7 +970,7 @@ async function notifyHoopsCaptainLocks(now) {
                 const toTeam = id => (id != null && names[id]) ? { id: Number(id), school: names[id] } : null;
 
                 const payload = buildCaptainReminderPayload({
-                    userId: user._id, week: focus.week, lockMs: focus.first, nowMs: now,
+                    userId: user._id, week: focus.week, lockMs: focus.lockAt, nowMs: now,
                     currentPick: toTeam(pickedId), autoPick: toTeam(autoId),
                     league, sport: 'basketball'
                 });
@@ -973,7 +985,7 @@ async function notifyHoopsCaptainLocks(now) {
                             await hoopsCaptain.freezeAutoCaptain({ accountId: user._id, league, season, week: focus.week, teamId: autoId });
                         }
                         await franchiseRepo.updateFranchise(user._id,
-                            { $push: { captainReminders: { season, week: focus.week, sentAt: new Date() } } },
+                            { $push: { captainReminders: { season, week: focus.week, lockAt: new Date(focus.lockAt), sentAt: new Date() } } },
                             { league });
                     } catch (e) {
                         console.log(`Push: could not log captain reminder for ${user._id}: ${e && e.message}`);

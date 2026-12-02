@@ -64,19 +64,20 @@ test('the basketball picker names the tip-off, the TBD days and the locked week'
     uhDrawer.captain(body);
     const text = body.textContent.replace(/\s+/g, ' ');
 
-    expect(text).toContain('Pick your 2× for Week 2.');
-    // Named by the server, because a TBD tip has no kickoff to match. A TBD
-    // lock is the start of the Eastern game day, not a tip, and says so.
-    expect(text).toContain('Locks Sun 11:00 PM CT, midnight ET on game day for Hoops One (tip time TBD)');
+    expect(text).toContain('Pick your 2× for Week 2');
+    // One status card: the week's Captain (here the default) and its lock.
+    // A TBD lock is the start of the Eastern game day, not a tip, and says so.
+    const card = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+    expect(card).toContain('Week 2 Captain · default');
+    expect(card).toContain('Hoops One');
+    expect(card).toContain('Locks Sun 11:00 PM CT · midnight ET, tip time TBD');
     expect(text).not.toContain('tips off');
     expect(text).not.toContain('kick');
     // The untimed games say which day they are, in EASTERN time: the lock
     // instant is 23:00 Sunday in Central.
     expect(text).toContain('vs #12 OPP · Mon · TBD');
     expect(text).toContain('vs BBB · Sat · TBD');
-    expect(text).toContain('Week 1 is locked · Hoops Two is your 2× (default)');
-    // The default for the week being picked, worded as the reminder words it.
-    expect(text).toContain('No pick yet — Hoops One goes in by default');
+    expect(text).toContain('Week 1 locked · Hoops Two 2× (default)');
     expect(fetch).toHaveBeenCalledWith('/users/me/captain?season=2027', expect.anything());
 });
 
@@ -89,9 +90,11 @@ test('a firm basketball tip-off still reads "when … tips off"', async () => {
     await hydrateCaptain(USER, '2027');
     const body = document.createElement('div');
     uhDrawer.captain(body);
-    const text = body.textContent.replace(/\s+/g, ' ');
-    expect(text).toContain('when Hoops One tips off');
-    expect(text).not.toContain('TBD)');
+    const text = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+    // The lock is the Captain's own tip, so the card needs no "when …".
+    expect(text).toContain('Locks Sun 11:00 PM CT');
+    expect(text).not.toContain('TBD');
+    expect(text).not.toContain('when Hoops One');
 });
 
 test("football's state renders as before: no locked-week line, kicks off", async () => {
@@ -194,8 +197,7 @@ describe('picker basics (#637)', () => {
         await hydrateCaptain(USER, '2027');
         const body = document.createElement('div');
         uhDrawer.captain(body);
-        const how = body.querySelector('.captain-note').nextElementSibling;
-        expect(how.textContent).toBe('Tap a team to make it your Captain. It saves right away. Tap it again to clear.');
+        expect(body.querySelector('.cap-how').textContent).toBe('Tap a team to make it your Captain. It saves right away; tap it again to clear.');
     });
 
     test('a locked week has nothing to tap, so no hint', async () => {
@@ -231,4 +233,145 @@ describe('picker basics (#637)', () => {
         expect(glance.querySelector('a')).toBeNull();
         expect(document.querySelector('#uh-tile-captain a')).toBeNull();
     });
+});
+
+describe('the per-team lock', () => {
+    // Monday's game (team 1) has played; team 2 is the Captain and plays
+    // later. Week 3 is open too, not started.
+    const OPEN = Object.assign({}, STATE, {
+        week: 2, started: true, teamId: 2, autoTeamId: null, current: undefined,
+        lockAt: '2026-11-12T00:30:00.000Z', lockTeamIds: [2], openWeeks: [2, 3],
+        slate: [
+            Object.assign({}, STATE.slate[0], { played: true }),
+            Object.assign({}, STATE.slate[1], { played: false })
+        ]
+    });
+    // The page's own boot (getUser) runs on load; give it a target that
+    // ends quietly, so awaiting the picker's re-read doesn't trip on it.
+    beforeEach(() => { window.ccUserHomeTarget = { resolve: () => ({ id: null }), errorHtml: () => '' }; });
+    const serve = (byUrl) => {
+        global.fetch = jest.fn((url, opts) => Promise.resolve({
+            ok: true, status: 200,
+            json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+                ? { engagement: { captainEnabled: true } } : byUrl(String(url), opts))
+        }));
+    };
+    const open = async () => {
+        await hydrateCaptain(USER, '2027');
+        const body = document.createElement('div');
+        uhDrawer.captain(body);
+        return body;
+    };
+
+    test("a team that has played is greyed out and can't be tapped; the lock names the Captain", async () => {
+        serve(() => OPEN);
+        const body = await open();
+        const one = body.querySelector('.captain-team[data-team="1"]');
+        expect(one.disabled).toBe(true);
+        expect(one.classList.contains('is-played')).toBe(true);
+        expect(one.textContent).toContain('Played');
+        expect(body.querySelector('.captain-team[data-team="2"]').disabled).toBe(false);
+        const text = body.textContent.replace(/\s+/g, ' ');
+        const card = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+        expect(card).toContain('Week 2 Captain');
+        expect(card).not.toContain('default');
+        expect(card).toContain('Hoops Two');
+        expect(text).toContain('hasn’t played yet');
+        expect(text).not.toContain('Tap it again to clear');
+    });
+
+    test('after the first tip, tapping the Captain does not clear it', async () => {
+        window.ccToast = { error: jest.fn(), success: jest.fn() };
+        serve(() => OPEN);
+        const body = await open();
+        // The refusal is synchronous: nothing is sent.
+        body.querySelector('.captain-team[data-team="2"]').click();
+        expect(fetch.mock.calls.some(c => c[1] && c[1].method === 'PATCH')).toBe(false);
+        expect(window.ccToast.error).toHaveBeenCalled();
+    });
+
+    test('two open weeks get tabs, and a tab loads that week', async () => {
+        const week3 = Object.assign({}, OPEN, { week: 3, started: false, teamId: null, autoTeamId: 1,
+            slate: OPEN.slate.map(x => Object.assign({}, x, { played: false })) });
+        serve(url => url.includes('week=3') ? week3 : OPEN);
+        const body = await open();
+        const tabs = [...body.querySelectorAll('.cap-week')].map(b => b.textContent);
+        expect(tabs).toEqual(['Week 2', 'Week 3']);
+        body.querySelector('.cap-week[data-week="3"]').click();
+        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 0));
+        expect(fetch).toHaveBeenCalledWith('/users/me/captain?season=2027&week=3', expect.anything());
+        expect(body.textContent).toContain('Pick your 2× for Week 3');
+        expect(body.querySelector('.captain-team[data-team="1"]').disabled).toBe(false);
+    });
+});
+
+describe('the one-time rule notice', () => {
+    beforeEach(() => {
+        window.ccUserHomeTarget = { resolve: () => ({ id: null }), errorHtml: () => '' };
+        window.localStorage.clear();
+        document.querySelectorAll('.recap-popup-backdrop').forEach(el => el.remove());
+    });
+
+    test('a basketball picker shows it once, then never again', async () => {
+        await hydrateCaptain(USER, '2027');
+        const n = document.querySelector('.cap-notice');
+        expect(n).not.toBeNull();
+        expect(n.textContent).toContain('hasn’t played yet');
+        expect(n.textContent).toContain('best average points per game');
+        expect(n.textContent).not.toContain('Your default for');   // STATE carries no defaultTeamId
+        n.querySelector('[data-act="close"]').click();
+        expect(document.querySelector('.cap-notice')).toBeNull();
+        await hydrateCaptain(USER, '2027');
+        expect(document.querySelector('.cap-notice')).toBeNull();
+    });
+
+    test('"Open Captain" closes it and opens the picker', async () => {
+        document.body.insertAdjacentHTML('beforeend', '<div id="uh-scrim"></div><div id="uh-drawer" hidden>'
+            + '<h2 id="uh-drawer-title"></h2><button id="uh-drawer-close"></button><div id="uh-drawer-body"></div></div>');
+        global.requestAnimationFrame = window.requestAnimationFrame = (f) => f();
+        await hydrateCaptain(USER, '2027');
+        document.querySelector('.cap-notice [data-act="open"]').click();
+        expect(document.querySelector('.cap-notice')).toBeNull();
+        expect(document.getElementById('uh-drawer').hidden).toBe(false);
+        expect(document.getElementById('uh-drawer-body').textContent).toContain('Pick your 2×');
+    });
+
+    test("names the manager's default for the week on offer, and a pick that replaces it", async () => {
+        const withDefault = Object.assign({}, STATE, { defaultTeamId: 1, teamId: 2 });
+        global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+            ? { engagement: { captainEnabled: true } } : withDefault) }));
+        await hydrateCaptain(USER, '2027');
+        const text = document.querySelector('.cap-notice-mine').textContent.replace(/\s+/g, ' ');
+        expect(text).toContain('Your default for Week 2 right now: Hoops One');
+        expect(text).toContain('You’ve picked Hoops Two, which replaces it.');
+    });
+
+    test('a locked week names no default', async () => {
+        const locked = Object.assign({}, STATE, { defaultTeamId: 1, locked: true, current: undefined });
+        global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+            ? { engagement: { captainEnabled: true } } : locked) }));
+        await hydrateCaptain(USER, '2027');
+        expect(document.querySelector('.cap-notice')).not.toBeNull();
+        expect(document.querySelector('.cap-notice-mine')).toBeNull();
+    });
+
+    test('football never sees it', async () => {
+        const football = Object.assign({}, STATE, { sport: undefined, lockTeamIds: undefined, current: undefined });
+        global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+            ? { engagement: { captainEnabled: true } } : football) }));
+        await hydrateCaptain(USER, '2027');
+        expect(document.querySelector('.cap-notice')).toBeNull();
+    });
+});
+
+test("a Captain with no game: the card says whose tip-off locks it", async () => {
+    const st = Object.assign({}, STATE, { teamId: 2, autoTeamId: null, lockTeamIds: [1],
+        slate: [STATE.slate[0], { teamId: 2, games: [] }] });
+    global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+        ? { engagement: { captainEnabled: true } } : st) }));
+    await hydrateCaptain(USER, '2027');
+    const body = document.createElement('div');
+    uhDrawer.captain(body);
+    expect(body.querySelector('.cap-status').textContent).toContain('when Hoops One tips off');
 });

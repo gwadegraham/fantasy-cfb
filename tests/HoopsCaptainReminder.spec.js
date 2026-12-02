@@ -1,7 +1,7 @@
 // The Captain lock reminder on a basketball league (modules/push-notify.js
-// notifyHoopsCaptainLocks): the lock is the manager's first TIP-OFF from
-// `hoopsgames`, the link opens the basketball league, and the ledger is the
-// basketball franchise's own.
+// notifyHoopsCaptainLocks): the lock is the CAPTAIN'S OWN tip-off from
+// `hoopsgames` (the per-team lock), the link opens the basketball league, and
+// the ledger is the basketball franchise's own.
 
 // Mocked: the real VAPID keys are in .env and jest loads it — an unmocked
 // send would fire a real HTTPS request.
@@ -36,6 +36,8 @@ const SEASON = 2027;
 const H = 3600 * 1000;
 // Team 1's TBD Tuesday game locks at midnight Eastern: 05:00Z.
 const LOCK = Date.parse('2026-11-03T05:00:00Z');
+// Team 2's firm Thursday-night game.
+const TEAM2_LOCK = Date.parse('2026-11-06T00:30:00Z');
 
 const payloads = () => webpush.sendNotification.mock.calls.map(c => JSON.parse(c[1]));
 
@@ -70,16 +72,33 @@ beforeEach(async () => {
 });
 afterEach(() => { seasons._reset(); jest.restoreAllMocks(); });
 
-test('reminds before the first tip-off, a TBD one included, and links to the league', async () => {
+test("reminds before the Captain's own tip-off, not the manager's first, and links to the league", async () => {
     const ann = await manager('Ann', [1, 2], { captains: [{ week: 1, teamId: 2 }] });
-    const res = await push.notifyCaptainLocks(LOCK - 1 * H);
+    // Team 1 tipping off locks nothing: the Captain is team 2.
+    expect(await push.notifyCaptainLocks(LOCK - 1 * H)).toMatchObject({ due: 0, sent: 0 });
+    const res = await push.notifyCaptainLocks(TEAM2_LOCK - 1 * H);
     expect(res).toMatchObject({ due: 1, sent: 1 });
     const p = payloads()[0];
     expect(p.url).toBe(`/userHome?user=${ann._id}&league=${LEAGUE}#captain`);
     expect(p.tag).toBe('captain-lock-hoops-w1');
     expect(p.body).toContain('Hoops Two');
     const f = await Franchise.findOne({ accountId: ann._id, league: LEAGUE }).lean();
-    expect(f.captainReminders.map(r => [r.season, r.week])).toEqual([[SEASON, 1]]);
+    expect(f.captainReminders.map(r => [r.season, r.week, r.lockAt.toISOString()])).toEqual([[SEASON, 1, '2026-11-06T00:30:00.000Z']]);
+});
+
+test('a changed Captain moves the lock, and is reminded again before the new one', async () => {
+    // Reminded for the default (team 1, a TBD Tuesday), then switched to team 2.
+    const ann = await manager('Ann', [1, 2]);
+    expect((await push.notifyCaptainLocks(LOCK - 1 * H)).sent).toBe(1);
+    await Franchise.updateOne({ accountId: ann._id, league: LEAGUE }, { $set: { 'seasons.0.captains': [{ week: 1, teamId: 2 }] } });
+    expect((await push.notifyCaptainLocks(TEAM2_LOCK - 1 * H)).sent).toBe(1);
+    expect((await push.notifyCaptainLocks(TEAM2_LOCK - 0.5 * H)).sent).toBe(0);
+});
+
+test('a reminder logged before the per-team lock (no lockAt) still dedupes its week', async () => {
+    await manager('Ann', [1, 2], { captains: [{ week: 1, teamId: 2 }] });
+    await Franchise.updateOne({ league: LEAGUE }, { $set: { captainReminders: [{ season: SEASON, week: 1, sentAt: new Date() }] } });
+    expect((await push.notifyCaptainLocks(TEAM2_LOCK - 1 * H)).sent).toBe(0);
 });
 
 test('once only per week', async () => {

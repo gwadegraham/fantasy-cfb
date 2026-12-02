@@ -54,9 +54,11 @@ function stakeFor(evaluate, cfg, game, teamId, rankings, bracket) {
 // resolveCaptain the scoring pass uses, so the note can't promise a bonus
 // scoring won't pay). Regular season only, as in scoring. null otherwise, so
 // changing the captain makes the note go away on the next read.
-function captainFor(franchise, season, game, teamId, engagement) {
+// `offWeeks` (optional Set): weeks with no Captain (modules/captain-weeks.js).
+function captainFor(franchise, season, game, teamId, engagement, offWeeks) {
     if (!engagement || !engagement.captainEnabled) return null;
     if (game.seasonType === 'postseason') return null;
+    if (offWeeks && offWeeks.has(Number(game.week))) return null;
     const s = ((franchise && franchise.seasons) || []).find(x => Number(x.season) === Number(season));
     if (!s) return null;
     const prior = (s.weeklyScore || []).filter(e => e.season !== 'postseason' && Number(e.week) < Number(game.week));

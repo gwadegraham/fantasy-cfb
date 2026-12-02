@@ -204,6 +204,8 @@
     color: var(--cc-text);
 }
 
+/* display:flex below would beat the [hidden] attribute (the title-week field). */
+.draft-config-form .draft-field[hidden] { display: none; }
 .draft-config-form .draft-field {
     display: flex;
     flex-direction: column;

@@ -200,7 +200,65 @@ function lockedWeek(games, teamIds, nowMs) {
     return null;
 }
 
+// ---- the per-team lock (Dec 2026) -------------------------------------------
+//
+// A basketball Captain locks when THE CAPTAIN'S OWN team tips off, not when
+// the manager's first team does. Asked for by a manager whose Monday game
+// (McNeese) locked a Florida Captain that did not play until Tuesday, with
+// Vanderbilt also still to play. The rule:
+//
+//   - the week's Captain can change until that Captain's first game of the
+//     week locks (lockInstant: a TBD tip locks at the start of its Eastern day);
+//   - it can only change TO a team whose first game has not locked either,
+//     so nobody doubles a result they have already seen;
+//   - the default still freezes at the manager's FIRST tip (freezeLockedWeeks,
+//     or the reminder that names it) and is then a Captain like any other:
+//     replaceable until its own team plays.
+//
+// `weekGames` are one week's games in captain shape (captainShape).
+
+// Statuses that mean a game has not started. Anything else (final, or a
+// live status) has: its team is locked whatever its stored date says — a
+// game moved earlier can keep a stale later startDate (#512, #663), and the
+// per-team lock must never let a manager take a team whose result is in.
+const NOT_STARTED = new Set(['scheduled', 'postponed', 'cancelled']);
+
+// The instant one team's week locks it as a Captain: its first game's lock
+// instant, or 0 (long past) once any of its games has started. null = the
+// team has no game that week.
+function teamLockMs(weekGames, teamId) {
+    const id = Number(teamId);
+    const mine = (weekGames || []).filter(g => Number(g.homeId) === id || Number(g.awayId) === id);
+    if (mine.some(g => g.status && !NOT_STARTED.has(g.status))) return 0;
+    const times = mine.map(g => Date.parse(g.startDate)).filter(Number.isFinite);
+    return times.length ? Math.min(...times) : null;
+}
+
+// The week's Captain lock for a manager whose Captain (pick, frozen default,
+// or the default as it stands) is `captainId`: that team's first lock.
+// A Captain with no game that week locks at the manager's FIRST game, as
+// before the per-team lock: the default is chosen without looking at the
+// schedule, so in a thin week (Christmas) it often has no game, and the
+// reminder must come while every team can still be picked — not at the
+// week's last game, with nearly every tile greyed out. null = the manager
+// has no game that week.
+function weekLockMs(weekGames, teamIds, captainId) {
+    const win = captainWeekWindow(weekGames, teamIds);
+    if (!win) return null;
+    if (captainId == null) return win.first;
+    const own = teamLockMs(weekGames, captainId);
+    return own != null ? own : win.first;
+}
+
+// When a week stops being "the week being played": the end of the Eastern
+// day of its last game (the rule lockedWeek uses).
+function playingUntilMs(lastMs) {
+    const lastDay = easternDay(lastMs);
+    return lastDay ? easternMidnight(new Date(lastDay.getTime() + DAY_MS)).getTime() : lastMs;
+}
+
 module.exports = {
     TRAILING_MIN_SHARE, isModeGame, modeWeeksFrom, seasonModeWeeks,
-    lockInstant, captainShape, captainGames, captainFocus, lockedWeek
+    lockInstant, captainShape, captainGames, captainFocus, lockedWeek,
+    byWeek, teamLockMs, weekLockMs, playingUntilMs
 };
