@@ -1109,8 +1109,7 @@ function uhCaptainRuleNotice(openPicker, state, teamById) {
     const defLine = def
         ? `<div class="cap-notice-mine">Your default for <b>Week ${escapeHtml(String(st.week))}</b> right now: <b>${escapeHtml(def.school)}</b>`
             + (picked && picked !== def ? `<span>You’ve picked <b>${escapeHtml(picked.school)}</b>, which replaces it.</span>`
-                : picked ? `<span>You’ve picked it too.</span>`
-                : st.started ? '' : `<span>It may change as more games finish and your averages move. It’s locked in once your first Week ${escapeHtml(String(st.week))} game tips off.</span>`)
+                : picked ? `<span>You’ve picked it too.</span>` : '')
             + `</div>`
         : '';
     const el = document.createElement('div');
