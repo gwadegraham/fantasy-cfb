@@ -29,6 +29,7 @@ function payload(o) {
         season: 2027,
         team: { id: 72, school: 'Duke', mascot: 'Blue Devils', conference: 'ACC', color: '#013088', logo: 'https://x/d.png', venue: 'Cameron Indoor Stadium' },
         preseason: { rank: 1, adjOE: 120.8, adjDE: 91, barthag: 0.9629, projectedRecord: '26-6', oeRank: 3, deRank: 1, ratedTeams: 365 },
+        torvik: { rank: 1, adjOE: 120.8, adjDE: 91, barthag: 0.9629, oeRank: 3, deRank: 1, ratedTeams: 365, week: 6, current: true },
         owner: { franchiseName: 'Hoop Dreams', firstName: 'Garrett' },
         quadrantValues: { 1: 5, 2: 3, 3: 1, 4: 0 },
         games: [
@@ -334,15 +335,41 @@ test('the Q chip names the rank its quadrant is graded on; no rank, no tooltip',
     tab('schedule');
     const florida = Array.from(document.querySelectorAll('.sp-gr')).find(n => n.textContent.includes('Florida'));
     expect(florida.querySelector('.ht-rk')).toBeNull();
-    expect(florida.querySelector('.ht-qt').getAttribute('title')).toBe('Q1: opponent ranked #34 (T-Rank, then NET), adjusted for venue');
+    expect(florida.querySelector('.ht-qt').getAttribute('title')).toBe('Q1: opponent ranked #34 (blended efficiency rank, then NET), adjusted for venue');
     const army = Array.from(document.querySelectorAll('.sp-gr')).find(n => n.textContent.includes('Army'));
     expect(army.querySelector('.ht-qt').hasAttribute('title')).toBe(false);
 });
 
+// The Efficiency card reads the same ratings as the T-Rank chip: today's,
+// else preseason, and its subtitle says which — never whose.
+describe('Efficiency card', () => {
+    const card = () => Array.from(document.querySelectorAll('h2.sp-h')).find(h => /^Efficiency/.test(h.textContent));
+    test("today's offense, defense and places", async () => {
+        await render(payload({ torvik: { rank: 3, adjOE: 117.4, adjDE: 93.1, barthag: 0.93, oeRank: 12, deRank: 7, ratedTeams: 365, week: 6, current: true } }));
+        tab('stats');
+        expect(card().textContent).toBe('EfficiencyToday · points per 100 possessions');
+        const eff = card().nextElementSibling.textContent;
+        expect(eff).toContain('117.4');
+        expect(eff).toContain('#12 of 365');
+        expect(eff).toContain('#7 of 365');
+        expect(eff).not.toContain('120.8');
+    });
+    test('preseason, labelled so, before any snapshot', async () => {
+        await render(payload({ torvik: { rank: 1, adjOE: 120.8, adjDE: 91, oeRank: 3, deRank: 1, ratedTeams: 365, week: null, current: false } }));
+        tab('stats');
+        expect(card().textContent).toBe('EfficiencyPreseason · points per 100 possessions');
+    });
+    test('no ratings, no card', async () => {
+        await render(payload({ torvik: null }));
+        tab('stats');
+        expect(card()).toBeUndefined();
+    });
+});
+
 // Phones never show a title tooltip, so a tap on the chip shows the same
 // reason in a bubble; a second tap, a tap elsewhere or Escape closes it.
-// #639: two rankings, both named. T-Rank grades the quadrants and says so
-// on a tap; the AP poll — the "No. 15" in the ESPN preview — sits beside it.
+// #639: two rankings, both named. T-Rank is TODAY's, and its tap says the
+// quadrants use a blend (they do not grade on T-Rank alone); the AP poll — the "No. 15" in the ESPN preview — sits beside it.
 describe('T-Rank and AP in the hero', () => {
     const bubble = () => document.querySelector('.sp-qtip');
     afterEach(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
@@ -353,7 +380,23 @@ describe('T-Rank and AP in the hero', () => {
         expect(chip.textContent).toBe('T-Rank #1 ⓘ');
         expect(chip.getAttribute('role')).toBe('button');
         chip.click();
-        expect(bubble().textContent).toBe('T-Rank sets the quadrants. AP is the poll.');
+        expect(bubble().textContent).toBe('T-Rank today. Quadrants use the rank shown on each Q chip. AP is the poll.');
+    });
+
+    test("the chip shows today's T-Rank, not the preseason import", async () => {
+        await render(payload({ torvik: { rank: 3, adjOE: 119, adjDE: 92, week: 6, current: true } }));
+        expect(document.querySelector('.ht-trank').textContent).toBe('T-Rank #3 ⓘ');
+    });
+
+    test('before any snapshot the chip is the preseason rank, and its tap says so', async () => {
+        await render(payload({ torvik: { rank: 1, week: null, current: false } }));
+        document.querySelector('.ht-trank').click();
+        expect(bubble().textContent).toMatch(/^Preseason T-Rank\./);
+    });
+
+    test('no T-Rank at all, no chip', async () => {
+        await render(payload({ torvik: null }));
+        expect(document.querySelector('.ht-trank')).toBeNull();
     });
 
     test('AP gets its own chip beside T-Rank, and none when unranked', async () => {

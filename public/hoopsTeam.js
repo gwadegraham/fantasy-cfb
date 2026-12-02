@@ -74,12 +74,19 @@
         var q1 = done.filter(function (g) { return g.quadrant === 1; });
         var chips = '';
         if (d.net) chips += '<span class="sp-chip" title="NET: NCAA">NET <b>#' + esc(d.net.rank) + '</b></span>';
-        if (pre) {
-            // Two rankings, both named (#639): T-Rank grades the quadrants,
-            // the AP poll is the number beside every name and in the ESPN
-            // preview. Showing only T-Rank had "#8" here and "No. 15" below.
-            chips += '<span class="sp-chip ht-trank"' + kit.qtipAttrs('T-Rank sets the quadrants. AP is the poll.')
-                + '>T-Rank <b>#' + esc(pre.rank) + '</b> <i class="ht-info" aria-hidden="true">ⓘ</i></span>';
+        var tr = d.torvik;
+        if (tr && tr.rank != null) {
+            // Two rankings, both named (#639): T-Rank and the AP poll, the
+            // number beside every name and in the ESPN preview. T-Rank is
+            // TODAY's (the newest weekly snapshot) — it used to be the
+            // October preseason import, a month stale by December. Neither
+            // is what grades a quadrant (a Torvik/CBBD blend, then the NET),
+            // which each Q chip shows, so the tip no longer claims T-Rank
+            // sets them.
+            chips += '<span class="sp-chip ht-trank"'
+                + kit.qtipAttrs((tr.current ? 'T-Rank today.' : 'Preseason T-Rank.')
+                    + ' Quadrants use the rank shown on each Q chip. AP is the poll.')
+                + '>T-Rank <b>#' + esc(tr.rank) + '</b> <i class="ht-info" aria-hidden="true">ⓘ</i></span>';
         }
         if (d.apRank) chips += '<span class="sp-chip ht-ap">AP <b>#' + esc(d.apRank) + '</b></span>';
         if (pre && pre.projectedRecord) chips += '<span class="sp-chip">Torvik proj. <b>' + esc(pre.projectedRecord) + '</b></span>';
@@ -195,8 +202,10 @@
             + cell((margin > 0 ? '+' : '') + margin.toFixed(1), 'Margin') + '</div>';
     }
 
+    // Today's ratings (the newest weekly snapshot), else the preseason
+    // import's — the same numbers as the T-Rank chip and the game tape.
     function efficiency(d) {
-        var p = d.preseason;
+        var p = d.torvik;
         if (!p || p.adjOE == null || p.adjDE == null) return '';
         var pct = function (x) { return Math.max(2, Math.min(100, Math.round(x))); };
         var row = function (label, width, value, sub) {
@@ -204,7 +213,7 @@
                 + '<span class="v">' + value + '<small>' + sub + '</small></span></div>';
         };
         var of = p.ratedTeams ? ' of ' + p.ratedTeams : '';
-        return '<h2 class="sp-h">Efficiency<small>Torvik preseason · points per 100 possessions</small></h2><div class="sp-card ht-eff">'
+        return '<h2 class="sp-h">Efficiency<small>' + (p.current ? 'Today' : 'Preseason') + ' · points per 100 possessions</small></h2><div class="sp-card ht-eff">'
             + row('Offense', (p.adjOE - 90) / 35 * 100, fixed(p.adjOE, 1), p.oeRank ? '#' + p.oeRank + of : '')
             + row('Defense', (125 - p.adjDE) / 35 * 100, fixed(p.adjDE, 1), p.deRank ? '#' + p.deRank + of : '')
             + row('Net', ((p.adjOE - p.adjDE) + 10) / 45 * 100, (p.adjOE >= p.adjDE ? '+' : '') + fixed(p.adjOE - p.adjDE, 1),
@@ -444,7 +453,8 @@
     }
 
     // The Q chip. The number beside the opponent's name is the AP poll; the
-    // quadrant is graded on a different rank (T-Rank, then the NET), so the
+    // quadrant is graded on a different rank (the Torvik/CBBD blend, then
+    // the NET), so the
     // chip carries that one — hover on a desktop, a tap on a phone — or a Q1
     // against a team outside the AP Top 25 is unexplained. The tap also says
     // what the quadrant means and pays (#639): the legend sat at the bottom
@@ -456,7 +466,7 @@
         var line = kit.quadrantLine(g.quadrant, d.quadrantValues, qr)
             + (isCaptain(d, g) && !g.final ? ' ' + d.captainMultiplier + '× as your Captain.' : '');
         var tip = kit.qtipAttrs(line,
-            qr ? 'Q' + g.quadrant + ': opponent ranked #' + qr + ' (T-Rank, then NET), adjusted for venue' : '');
+            qr ? 'Q' + g.quadrant + ': opponent ranked #' + qr + ' (blended efficiency rank, then NET), adjusted for venue' : '');
         return '<span class="ht-qt' + (g.quadrant === 1 ? ' q1' : '') + '"' + tip + '>Q' + g.quadrant
             + '<i class="ht-info" aria-hidden="true">ⓘ</i></span>';
     }

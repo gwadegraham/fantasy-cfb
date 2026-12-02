@@ -126,7 +126,7 @@ describe('a live game', () => {
     test('Game flow: win probability, then the lead with changes and ties', async () => {
         await open({ page: payload(), plays: LIVE_PLAYS });
         expect(q('.hg-gc-big span').textContent).toBe('to win, now');
-        expect(q('.hg-gc-foot').textContent).toContain('Pregame (Torvik): VILL 60%. Live line from ESPN.');
+        expect(q('.hg-gc-foot').textContent).toContain('Pregame: VILL 60%. Live line from ESPN.');
         q('[data-gc-chart="lead"]').click();
         expect(q('.hg-gc-big').textContent).toMatch(/^(ND|VILL) by \d+lead now$|^Tiedlead now$/);
         expect(txt('.hg-gc-stat span')).toBe('Lead changes | Ties | Biggest lead');

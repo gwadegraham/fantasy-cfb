@@ -1025,7 +1025,7 @@ function uhRankTag(rank) {
 function uhQChip(g) {
     const q = Number(g && g.quadrant);
     if (!(q >= 1 && q <= 4)) return '';
-    const tip = g.quadrantRank ? `Q${q}: opponent ranked #${g.quadrantRank} (T-Rank, then NET), adjusted for venue. As of today's ranks.` : `Q${q}, as of today's ranks`;
+    const tip = g.quadrantRank ? `Q${q}: opponent ranked #${g.quadrantRank} (blended efficiency rank, then NET), adjusted for venue. As of today's ranks.` : `Q${q}, as of today's ranks`;
     return `<span class="cap-q q${q}" title="${escapeHtml(tip)}">Q${q}</span>`;
 }
 // What the week pays as Captain if every game is won, and — when the league

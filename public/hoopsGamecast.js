@@ -152,7 +152,7 @@
             + chartFrame(end, twoTone(pts, end, colors, 'wp')
                 + (d.game.live ? '<circle cx="' + ((now / end) * W).toFixed(1) + '" cy="' + (wp * H).toFixed(1) + '" r="3.5" fill="#fff"/>' : '')
                 + '<text x="4" y="12">' + esc(abbr(d.away)) + '</text><text x="4" y="' + (H - 4) + '">' + esc(abbr(d.home)) + '</text>', 'Win probability')
-            + '<p class="hg-gc-foot">' + (pre != null ? 'Pregame (Torvik): ' + esc(abbr(d.home)) + ' ' + Math.round(pre * 100) + '%. ' : '')
+            + '<p class="hg-gc-foot">' + (pre != null ? 'Pregame: ' + esc(abbr(d.home)) + ' ' + Math.round(pre * 100) + '%. ' : '')
             + (d.gcSource === 'espn' ? 'Live line from ESPN.' : 'Line from CollegeBasketballData.') + '</p>';
     }
 

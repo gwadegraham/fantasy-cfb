@@ -253,7 +253,9 @@ router.patch('/:league/engagement', async (req, res) => {
             h2hWinBonus: clamp(b.h2hWinBonus, 0, 20, 3),
             h2hTieBonus: clamp(b.h2hTieBonus, 0, 20, 0),
             captainEnabled: !!b.captainEnabled,
-            captainMultiplier: clamp(b.captainMultiplier, 1.5, 5, 2)
+            captainMultiplier: clamp(b.captainMultiplier, 1.5, 5, 2),
+            // Absent (an older client, or basketball's form) = on, as before.
+            captainChampWeek: b.captainChampWeek !== false
         };
         // Set only this season's slot in the map (dot-path) so the other seasons'
         // settings are preserved.
@@ -277,7 +279,7 @@ router.patch('/:league/engagement', async (req, res) => {
         const saved = engagementForSeason(doc.engagementBySeason, season);
         const modes = [
             saved.h2hEnabled ? `H2H +${saved.h2hWinBonus}${saved.h2hTieBonus ? '/+' + saved.h2hTieBonus + ' tie' : ''}` : null,
-            saved.captainEnabled ? `Captain ×${saved.captainMultiplier}` : null
+            saved.captainEnabled ? `Captain ×${saved.captainMultiplier}${saved.captainChampWeek ? '' : ' (not in title week)'}` : null
         ].filter(Boolean);
         await audit.record(req, {
             action: 'scoring.engagement', league, season: String(season),

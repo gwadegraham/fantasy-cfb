@@ -1710,8 +1710,23 @@ async function loadEngagement() {
         if (tieBonus) tieBonus.value = (e.h2hTieBonus != null ? e.h2hTieBonus : 0);
         if (cap) cap.checked = !!e.captainEnabled;
         if (mult) mult.value = (e.captainMultiplier != null ? e.captainMultiplier : 2);
+        var champ = document.querySelector('[eng-captain-champ-week]');
+        if (champ) champ.checked = e.captainChampWeek !== false;
+        syncChampWeekField();
     } catch (e) { /* leave defaults */ }
 }
+
+// The title-week setting only means something while Captain is on, so it is
+// shown only then. Football only: basketball's page has no such field.
+function syncChampWeekField() {
+    var field = document.querySelector('[eng-champ-week-field]');
+    var cap = document.querySelector('[eng-captain-enabled]');
+    if (field) field.hidden = !(cap && cap.checked);
+}
+(function () {
+    var cap = document.querySelector('[eng-captain-enabled]');
+    if (cap) cap.addEventListener('change', syncChampWeekField);
+})();
 
 const engagementForm = document.getElementById('engagement-form');
 if (engagementForm) {
@@ -1727,6 +1742,9 @@ if (engagementForm) {
             captainEnabled: document.querySelector('[eng-captain-enabled]').checked,
             captainMultiplier: Number(document.querySelector('[eng-captain-mult]').value)
         };
+        // Sent only where the field exists (football); absent means on.
+        const champ = document.querySelector('[eng-captain-champ-week]');
+        if (champ) body.captainChampWeek = champ.checked;
         try {
             const res = await fetch('/scoring-config/' + encodeURIComponent(code) + '/engagement', {
                 method: 'PATCH',
@@ -1737,7 +1755,7 @@ if (engagementForm) {
             if (res.status === 200) {
                 successToast.options.text = `Game modes saved · ${data.season || body.season}`
                     + (data.h2hEnabled ? ` · H2H +${data.h2hWinBonus}${data.h2hTieBonus ? '/+' + data.h2hTieBonus + ' tie' : ''}` : ' · H2H off')
-                    + (data.captainEnabled ? ` · Captain ${data.captainMultiplier}×` : ' · Captain off');
+                    + (data.captainEnabled ? ` · Captain ${data.captainMultiplier}×` + (champ && !data.captainChampWeek ? ' (not in title week)' : '') : ' · Captain off');
                 successToast.showToast();
             } else {
                 failToast.options.text = (data && data.message) || ('Could not save engagement | ' + res.status);
