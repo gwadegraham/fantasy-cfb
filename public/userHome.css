@@ -1047,3 +1047,11 @@ body.uh-drawer-open { overflow: hidden; }
 /* Beats .cap-notice-mine span (the muted sub-line): the team is a row of its own, full size. */
 .cap-notice-mine .cap-notice-team { display: flex; align-items: center; gap: 0.45rem; margin-top: 0.3rem; color: var(--cc-text); font-size: 1rem; }
 .cap-notice-team img { width: 22px; height: 22px; object-fit: contain; flex-shrink: 0; }
+/* Basketball Captain picker header: one card for this week's Captain and its lock. */
+.cap-status { display: flex; align-items: center; gap: 0.75rem; border: 1px solid var(--cc-border); border-radius: 12px; padding: 0.75rem; background: rgba(142, 140, 240, 0.08); margin: 0.2rem 0 0.6rem; }
+.cap-status img { width: 36px; height: 36px; object-fit: contain; flex-shrink: 0; }
+.cap-status-txt { min-width: 0; }
+.cap-status-k { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cc-muted); }
+.cap-status-nm { font-weight: 700; font-size: 1rem; color: var(--cc-text); }
+.cap-status-sub { font-size: 0.78rem; color: var(--cc-muted); }
+.cap-lock.cap-prev { margin-bottom: 0.5em; }

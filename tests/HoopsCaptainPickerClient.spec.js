@@ -64,20 +64,20 @@ test('the basketball picker names the tip-off, the TBD days and the locked week'
     uhDrawer.captain(body);
     const text = body.textContent.replace(/\s+/g, ' ');
 
-    expect(text).toContain('Pick your 2× for Week 2.');
-    // Named by the server, because a TBD tip has no kickoff to match. A TBD
-    // lock is the start of the Eastern game day, not a tip, and says so.
-    expect(text).toContain('Locks Sun 11:00 PM CT, midnight ET on game day for Hoops One (tip time TBD)');
+    expect(text).toContain('Pick your 2× for Week 2');
+    // One status card: the week's Captain (here the default) and its lock.
+    // A TBD lock is the start of the Eastern game day, not a tip, and says so.
+    const card = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+    expect(card).toContain('Week 2 Captain · default');
+    expect(card).toContain('Hoops One');
+    expect(card).toContain('Locks Sun 11:00 PM CT · midnight ET, tip time TBD');
     expect(text).not.toContain('tips off');
     expect(text).not.toContain('kick');
     // The untimed games say which day they are, in EASTERN time: the lock
     // instant is 23:00 Sunday in Central.
     expect(text).toContain('vs #12 OPP · Mon · TBD');
     expect(text).toContain('vs BBB · Sat · TBD');
-    expect(text).toContain('Week 1 is locked · Hoops Two is your 2× (default)');
-    // The default for the week being picked, worded as the reminder words it.
-    // Names the week: the line above it is about a different (locked) week.
-    expect(text).toContain('No Captain picked for Week 2 yet, so Hoops One goes in by default');
+    expect(text).toContain('Week 1 locked · Hoops Two 2× (default)');
     expect(fetch).toHaveBeenCalledWith('/users/me/captain?season=2027', expect.anything());
 });
 
@@ -90,9 +90,11 @@ test('a firm basketball tip-off still reads "when … tips off"', async () => {
     await hydrateCaptain(USER, '2027');
     const body = document.createElement('div');
     uhDrawer.captain(body);
-    const text = body.textContent.replace(/\s+/g, ' ');
-    expect(text).toContain('when Hoops One tips off');
-    expect(text).not.toContain('TBD)');
+    const text = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+    // The lock is the Captain's own tip, so the card needs no "when …".
+    expect(text).toContain('Locks Sun 11:00 PM CT');
+    expect(text).not.toContain('TBD');
+    expect(text).not.toContain('when Hoops One');
 });
 
 test("football's state renders as before: no locked-week line, kicks off", async () => {
@@ -195,8 +197,7 @@ describe('picker basics (#637)', () => {
         await hydrateCaptain(USER, '2027');
         const body = document.createElement('div');
         uhDrawer.captain(body);
-        const how = body.querySelector('.captain-note').nextElementSibling;
-        expect(how.textContent).toBe('Tap a team to make it your Captain. It saves right away. Tap it again to clear.');
+        expect(body.querySelector('.cap-how').textContent).toBe('Tap a team to make it your Captain. It saves right away; tap it again to clear.');
     });
 
     test('a locked week has nothing to tap, so no hint', async () => {
@@ -271,7 +272,10 @@ describe('the per-team lock', () => {
         expect(one.textContent).toContain('Played');
         expect(body.querySelector('.captain-team[data-team="2"]').disabled).toBe(false);
         const text = body.textContent.replace(/\s+/g, ' ');
-        expect(text).toContain('when Hoops Two tips off');
+        const card = body.querySelector('.cap-status').textContent.replace(/\s+/g, ' ');
+        expect(card).toContain('Week 2 Captain');
+        expect(card).not.toContain('default');
+        expect(card).toContain('Hoops Two');
         expect(text).toContain('hasn’t played yet');
         expect(text).not.toContain('Tap it again to clear');
     });
@@ -297,7 +301,7 @@ describe('the per-team lock', () => {
         await new Promise(r => setTimeout(r, 0));
         await new Promise(r => setTimeout(r, 0));
         expect(fetch).toHaveBeenCalledWith('/users/me/captain?season=2027&week=3', expect.anything());
-        expect(body.textContent).toContain('Pick your 2× for Week 3.');
+        expect(body.textContent).toContain('Pick your 2× for Week 3');
         expect(body.querySelector('.captain-team[data-team="1"]').disabled).toBe(false);
     });
 });
@@ -359,4 +363,15 @@ describe('the one-time rule notice', () => {
         await hydrateCaptain(USER, '2027');
         expect(document.querySelector('.cap-notice')).toBeNull();
     });
+});
+
+test("a Captain with no game: the card says whose tip-off locks it", async () => {
+    const st = Object.assign({}, STATE, { teamId: 2, autoTeamId: null, lockTeamIds: [1],
+        slate: [STATE.slate[0], { teamId: 2, games: [] }] });
+    global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+        ? { engagement: { captainEnabled: true } } : st) }));
+    await hydrateCaptain(USER, '2027');
+    const body = document.createElement('div');
+    uhDrawer.captain(body);
+    expect(body.querySelector('.cap-status').textContent).toContain('when Hoops One tips off');
 });

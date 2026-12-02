@@ -1292,9 +1292,33 @@ async function hydrateCaptain(user, activeYear) {
         if (!c) return '';
         const id = c.teamId != null ? c.teamId : c.autoTeamId;
         const t = id != null ? teamById[id] : null;
-        return `<span class="cap-lock">Week ${c.week} is locked · `
-            + (t ? `<b>${escapeHtml(t.school)}</b> is your 2×${c.teamId == null ? ' (default)' : ''}` : 'no captain')
+        return `<span class="cap-lock cap-prev">Week ${c.week} locked · `
+            + (t ? `${escapeHtml(t.school)} 2×${c.teamId == null ? ' (default)' : ''}` : 'no Captain')
             + `</span>`;
+    };
+    // Basketball's header: one card naming this week's Captain — the pick,
+    // or the default — and when it locks, instead of three lines of prose.
+    const statusCard = () => {
+        const capId = state.teamId != null ? state.teamId : state.autoTeamId;
+        const capT = capId != null ? teamById[capId] : null;
+        const parts = [];
+        if (state.lockAt) {
+            parts.push(`Locks ${uhFmtLock(state.lockAt, { dated: uhNeedsDate(state.lockAt, datePlan) })} CT`);
+            if (lockTbd) parts.push('midnight ET, tip time TBD');
+            // The lock is the Captain's own tip — unless it has no game this
+            // week, when it is the first team's: say whose.
+            const byCaptain = Array.isArray(state.lockTeamIds) && state.lockTeamIds.map(Number).includes(Number(capId));
+            if (!byCaptain && lockNames.length) parts.push(`when ${escapeHtml(uhAndList(lockNames))} ${lockNames.length === 1 ? verb[0] : verb[1]} off`);
+            const left = uhTimeLeft(state.lockAt);
+            if (left) parts.push(left + ' left');
+        }
+        return `<div class="cap-status">`
+            + (capT ? `<img src="${ccLogo(capT.logos)}" alt="">` : '')
+            + `<div class="cap-status-txt">`
+            + `<div class="cap-status-k">Week ${state.week} Captain${capT && state.teamId == null ? ' · default' : ''}</div>`
+            + `<div class="cap-status-nm">${capT ? escapeHtml(capT.school) : 'None yet'}</div>`
+            + (parts.length ? `<div class="cap-status-sub">${parts.join(' · ')}</div>` : '')
+            + `</div></div>`;
     };
     // Basketball: two weeks can be open at once — this week's, while its
     // Captain has yet to play, and next week's.
@@ -1329,8 +1353,12 @@ async function hydrateCaptain(user, activeYear) {
         // set: the Captain can move to a team still to play, not be cleared.
         const how = hoops && state.started
             ? 'Tap a team that hasn’t played yet to make it your Captain. It saves right away.'
+            : hoops ? 'Tap a team to make it your Captain. It saves right away; tap it again to clear.'
             : 'Tap a team to make it your Captain. It saves right away. Tap it again to clear.';
-        container.innerHTML = `${weekTabs()}<p class="captain-note">Pick your <b>2×</b> for Week ${state.week}.</p><span class="cap-lock cap-how">${how}</span>${currentLine()}${autoLine}${lockLine}
+        const header = hoops
+            ? `${weekTabs()}<p class="captain-note">Pick your <b>2×</b> for Week ${state.week}</p>${statusCard()}${currentLine()}<span class="cap-lock cap-how">${how}</span>`
+            : `${weekTabs()}<p class="captain-note">Pick your <b>2×</b> for Week ${state.week}.</p><span class="cap-lock cap-how">${how}</span>${currentLine()}${autoLine}${lockLine}`;
+        container.innerHTML = `${header}
             <div class="captain-grid">${(season.teams || []).map(t => {
                 // A team that has already played this week can't be taken.
                 const played = hoops && playedBy[t.id];
