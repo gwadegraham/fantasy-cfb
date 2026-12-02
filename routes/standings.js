@@ -306,13 +306,20 @@ async function hoopsProjections(league, season) {
     // NCAA rows for what is already decided. The NCAA field is the whole
     // tournament's teams (67 rows at most) — a rostered team missing from it
     // is out.
-    const [ratings, cfgDoc, games, ncaaRows, modeWeeks] = await Promise.all([
+    const [ratings, cfgDoc, games, ncaaRows, modeWeeks, torvikNow] = await Promise.all([
         HoopsTeam.find({ season }, HOOPS_TEAM_FIELDS).lean(),
         ScoringConfig.findOne({ league }).lean(),
         HoopsGame.find({ season, $or: [{ homeTeamId: { $in: ids } }, { awayTeamId: { $in: ids } }] },
             Object.assign({}, HOOPS_GAME_FIELDS, { homePoints: 1, awayPoints: 1 })).lean(),
         HoopsGame.find({ season, tournament: /^\s*ncaa\s*$/i }, { homeTeamId: 1, awayTeamId: 1, tournament: 1, _id: 0 }).lean(),
-        seasonModeWeeks(season)
+        seasonModeWeeks(season),
+        // Torvik today, the newest weekly snapshot, once the season has
+        // tipped: what the games are rated on. A failed read falls back to
+        // the preseason ratings, never a 500.
+        hoopsRanks.torvikInSeason(season).catch(err => {
+            console.error(`[standings] hoops Torvik snapshot for ${season}: ${err.message}`);
+            return null;
+        })
     ]);
     // Points-if-win grade on the CURRENT ranks: the week being played.
     const rankWeek = currentRankWeek(games
@@ -325,7 +332,7 @@ async function hoopsProjections(league, season) {
 
     const cfg = resolveConfig(league, overridesFromDoc(cfgDoc));
     const managers = buildHoopsProjections({ users, ratings, games, field: ncaaField(ncaaRows),
-        ranks: ranked.ranks, cfg, season });
+        ranks: ranked.ranks, cfg, season, current: torvikNow ? torvikNow.byTeam : undefined });
     if (!managers.length || !hasForecast(managers)) return empty;
 
     // Captain and H2H forward, on basketball's mode weeks (1..L, no 16-week
@@ -922,18 +929,36 @@ router.get('/h2h/:league/:season', async (req, res) => {
             // ranks the quadrants are graded on — the week being played, the
             // same ranksFor the scorer and the Captain picker read.
             const rankWeek = currentRankWeek(hoopsIn.games);
-            const [hoopsTeams, ranked] = await Promise.all([
+            // Torvik today (once the season has tipped) rates the games
+            // still to play; a game already tipped or played takes its
+            // week's snapshot, for the drafted teams and their opponents
+            // only. One aggregate is shared by both reads. Any read failing
+            // falls back to preseason ratings, never a 500.
+            const nowMs = Date.now();
+            const tippedWeeks = [...new Set((hoopsIn.games || [])
+                .filter(g => g.completed || (g.startDate && new Date(g.startDate).getTime() <= nowMs)).map(g => g.week))];
+            const cardTeamIds = [...new Set((hoopsIn.games || []).flatMap(g => [g.homeId, g.awayId]))];
+            const torvikFail = (what) => (err) => {
+                console.error(`[standings] hoops Torvik ${what} for ${seasonNum}: ${err.message}`);
+                return null;
+            };
+            const torvikWeeksP = hoopsRanks.torvikWeeks(seasonNum, Number.MAX_SAFE_INTEGER);
+            const [hoopsTeams, ranked, torvikNow, torvikWeekly] = await Promise.all([
                 HoopsTeam.find({ season: seasonNum }, HOOPS_TEAM_FIELDS).lean(),
                 // Guarded like the Captain picker's read: a rank failure grades
                 // every game Q4 (a worse bar), never a 500 for the payload.
                 rankWeek == null ? { ranks: {} } : hoopsRanks.ranksFor(seasonNum, rankWeek).catch(err => {
                     console.error(`[standings] hoops ranks for ${seasonNum} wk${rankWeek}: ${err.message}`);
                     return { ranks: {} };
-                })
+                }),
+                torvikWeeksP.then(weeks => hoopsRanks.torvikInSeason(seasonNum, { weeks })).catch(torvikFail('snapshot')),
+                torvikWeeksP.then(weeks => hoopsRanks.torvikFieldsForWeeks(seasonNum, tippedWeeks, { teamIds: cardTeamIds, weeks }))
+                    .catch(torvikFail('weekly snapshots'))
             ]);
             Object.assign(projByWeek, hoopsProjByWeek({
                 teams: hoopsTeams, games: hoopsIn.rows || [], draftedIds, cardGames: hoopsIn.games,
-                ranks: ranked.ranks, cfg: resolveConfig(league, overridesFromDoc(cfgDoc))
+                ranks: ranked.ranks, cfg: resolveConfig(league, overridesFromDoc(cfgDoc)),
+                current: torvikNow ? torvikNow.byTeam : undefined, weekly: torvikWeekly || undefined, nowMs
             }));
         }
         if (!standingsOnly && draftedIds.length && !isHoops) {

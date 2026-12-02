@@ -242,18 +242,51 @@ function pointsIfLoss(teamId, game, ranks, cfg) {
 //   games are left out of every projection rather than guessed at.
 // ranks: { teamId: rank } the quadrants are graded against.
 // cfg: the league's resolved scoring config (resolveConfig).
-function buildHoopsPoolContext(teams, { ranks, cfg, homeOdds = HOME_ODDS } = {}) {
+// current: optional { teamId: { barthag } } — Torvik's ratings TODAY, the
+//   newest weekly snapshot (hoops-ranks torvikField().byTeam). In season the
+//   standings and H2H projections pass it; the draft never does, because a
+//   draft grade judges the draft as it stood. A team the snapshot lacks
+//   keeps its preseason barthag.
+//
+// ---- why `current` also switches calibration off ----
+//
+// Measured on 2026-27 in prod (scripts/hoops-projection-inseason-backtest.js,
+// one side per game, every input as it stood before the week's first tip).
+// Weeks 2-5, 1,026 games, log loss: 0.5037 for the old path (preseason
+// barthag calibrated to the preseason rate blended with the record, K = 30),
+// 0.4960 for today's barthag under that same calibration, 0.4833 for
+// today's barthag UNcalibrated — 0.0204 ± 0.0114 better than the old path,
+// paired. Calibration slope 1.04 against the old path's 0.88 (0.77 by week
+// 4): the target is built from the October projected record, so it dragged
+// a current rating back toward October and made the odds overconfident, and
+// today's rating already carries the season's results, so blending the
+// record in again counted them twice.
+//
+// Where it shows: drafted-calibre teams (preseason rank 1-120, 539 games,
+// weeks 2-5) — the old path read them +0.035 too likely to win a game,
+// today's uncalibrated +0.004, and log loss 0.3920 against 0.3661. So
+// Projected Finish falls when this ships (30-57 points a manager on dev):
+// the old number was high, not the new one low.
+//
+// Not before the season tips: on week 1 the calibrated preseason path won
+// (see hoops-ranks torvikInSeason, which is what callers pass as `current`).
+//
+// A team the snapshot lacks keeps its preseason barthag, uncalibrated. In
+// practice none does: the job refuses a pull that does not match the whole
+// field (hoops-torvik-job), and a week under the coverage floor is skipped.
+function buildHoopsPoolContext(teams, { ranks, cfg, homeOdds = HOME_ODDS, current } = {}) {
     const barthagById = {}, winRateById = {}, teamsById = {};
     (teams || []).forEach(t => {
         const id = String(t.id);
         teamsById[id] = t;
         const pre = t.preseason || {};
-        const b = barthagOf(pre.barthag);
+        const now = current && current[id] ? barthagOf(current[id].barthag) : null;
+        const b = now !== null ? now : barthagOf(pre.barthag);
         if (b !== null) barthagById[id] = b;
         const r = winRateOf(pre.projectedRecord);
         if (r !== null) winRateById[id] = r;
     });
-    return { barthagById, winRateById, teamsById, ranks: ranks || {}, cfg, homeOdds };
+    return { barthagById, winRateById, teamsById, ranks: ranks || {}, cfg, homeOdds, current: !!current };
 }
 
 // A regular-season game that a projection could cover, rated or not.
@@ -391,9 +424,14 @@ function remainingWinsTarget(rate, played, wins, remainingCount, blendGames = BL
     return Math.min(Math.max(pace, 0), 1) * remainingCount;
 }
 
-// Mid-season: project only the games not yet final, calibrated to the
-// blended remaining-wins target. Banked points are the caller's (they live on
-// the franchise, scored at time of play) and are not recomputed here.
+// Mid-season: project only the games not yet final. Banked points are the
+// caller's (they live on the franchise, scored at time of play) and are not
+// recomputed here.
+//
+// On CURRENT ratings (ctx.current) the games are rated as they stand,
+// uncalibrated — see buildHoopsPoolContext for the measurement. On preseason
+// ratings (no snapshot yet) they are calibrated to the blended
+// remaining-wins target, as before.
 function projectRemaining(team, teamGames, ctx, opts = {}) {
     const teamId = Number(team.id);
     const games = projectableGames(teamId, teamGames, ctx);
@@ -401,7 +439,7 @@ function projectRemaining(team, teamGames, ctx, opts = {}) {
     const remaining = games.filter(g => !isFinal(g));
     const wins = done.filter(g => wonGame(teamId, g)).length;
     const rate = d1WinRate(teamId, teamGames, ctx);
-    const target = remainingWinsTarget(rate, done.length, wins, remaining.length,
+    const target = ctx.current ? null : remainingWinsTarget(rate, done.length, wins, remaining.length,
         opts.blendGames === undefined ? BLEND_GAMES : opts.blendGames);
     const proj = projectHoopsTeam(team, remaining, ctx, Object.assign({}, opts, { expectedWins: target }));
     return Object.assign(proj, { played: done.length, wins, remaining: remaining.length });
