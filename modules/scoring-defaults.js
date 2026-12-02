@@ -304,7 +304,9 @@ function normalizePowerConferences(list) {
 
 // Engagement (game modes) defaults: everything off, with the standard bonus /
 // multiplier values used when a mode is turned on.
-const ENGAGEMENT_DEFAULTS = { h2hEnabled: false, h2hWinBonus: 3, h2hTieBonus: 0, captainEnabled: false, captainMultiplier: 2 };
+// captainChampWeek: Captain counts in football's conference-championship week
+// (on unless the league turns it off — modules/captain-weeks.js).
+const ENGAGEMENT_DEFAULTS = { h2hEnabled: false, h2hWinBonus: 3, h2hTieBonus: 0, captainEnabled: false, captainMultiplier: 2, captainChampWeek: true };
 
 // THE canonical list of stored config fields, as resolveConfig() overrides.
 //
@@ -338,7 +340,10 @@ function normalizeEngagement(e) {
         h2hWinBonus: typeof e.h2hWinBonus === 'number' ? e.h2hWinBonus : ENGAGEMENT_DEFAULTS.h2hWinBonus,
         h2hTieBonus: typeof e.h2hTieBonus === 'number' ? e.h2hTieBonus : ENGAGEMENT_DEFAULTS.h2hTieBonus,
         captainEnabled: !!e.captainEnabled,
-        captainMultiplier: typeof e.captainMultiplier === 'number' ? e.captainMultiplier : ENGAGEMENT_DEFAULTS.captainMultiplier
+        captainMultiplier: typeof e.captainMultiplier === 'number' ? e.captainMultiplier : ENGAGEMENT_DEFAULTS.captainMultiplier,
+        // Only an explicit false turns it off: every season saved before the
+        // setting existed keeps Captain in title week, as it always had.
+        captainChampWeek: e.captainChampWeek !== false
     };
 }
 

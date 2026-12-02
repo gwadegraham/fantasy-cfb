@@ -5,6 +5,7 @@ const { CONDITIONS, buildContext } = require('./scoring-detectors');
 const { HOOPS_CONDITIONS, buildHoopsContext } = require('./hoops-detectors');
 const { factsForGame } = require('./cfp-bracket');
 const { resolveCaptain, captainWeeklyBonus } = require('./captain');
+const captainWeeks = require('./captain-weeks');
 const { seasonOrEmpty } = require('../public/season-of.js');
 const ScoringConfig = require('../models/scoringConfig');
 // Configure API key authorization: ApiKeyAuth
@@ -321,7 +322,10 @@ module.exports= {
             // are likewise unchanged.
             var seasonEng = engagementForSeason(cfg.engagementBySeason, scoringYear);
             var captainTeamId = null, captainBonus = 0;
-            if (seasonEng.captainEnabled && season !== "postseason") {
+            // ...and not in a no-Captain week (title week when the league
+            // turns it off, Army–Navy always: modules/captain-weeks.js).
+            if (seasonEng.captainEnabled && season !== "postseason"
+                && !(await captainWeeks.captainOffWeeksFor(scoringYear, seasonEng)).has(Number(week))) {
                 var priorWeekly = (userSeason.weeklyScore || [])
                     .filter(e => e.season !== "postseason" && parseInt(e.week) < parseInt(week));
                 captainTeamId = resolveCaptain(userSeason.captains, week, userSeason.teams, priorWeekly);

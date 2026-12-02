@@ -90,7 +90,9 @@ function captainLockMs(weekGames, teamIds) {
 // first kickoff, then shown locked — and only advances to the next week once
 // this week's games are done. Returns { week, first, last } or null at season end.
 // `games` = the manager's regular-season games across the season.
-function captainFocusWeek(games, teamIds, nowMs, graceMs) {
+// `offWeeks` (optional Set) = weeks with no Captain (modules/captain-weeks.js):
+// skipped entirely, so the tile and the reminder move straight past them.
+function captainFocusWeek(games, teamIds, nowMs, graceMs, offWeeks) {
     const byWeek = {};
     (games || []).forEach(g => {
         if (g.seasonType !== 'regular') return;
@@ -98,6 +100,7 @@ function captainFocusWeek(games, teamIds, nowMs, graceMs) {
         if (w >= 1 && w <= 16) (byWeek[w] = byWeek[w] || []).push(g);
     });
     for (let w = 1; w <= 16; w++) {
+        if (offWeeks && offWeeks.has(w)) continue;
         const win = captainWeekWindow(byWeek[w], teamIds);
         if (win && nowMs < win.last + graceMs) return { week: w, first: win.first, last: win.last };
     }

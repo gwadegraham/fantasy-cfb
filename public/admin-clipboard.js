@@ -216,7 +216,7 @@
     function modesRow(engagement) {
         var e = engagement || {};
         var modes = [];
-        if (e.captainEnabled) modes.push('Captain ' + (e.captainMultiplier || 2) + '×');
+        if (e.captainEnabled) modes.push('Captain ' + (e.captainMultiplier || 2) + '×' + (e.captainChampWeek === false ? ' (not in title week)' : ''));
         if (e.h2hEnabled) modes.push('H2H +' + (e.h2hWinBonus != null ? e.h2hWinBonus : 3) + (e.h2hTieBonus ? '/+' + e.h2hTieBonus + ' tie' : ''));
         return modes.length
             ? row('gameModes', 'ok', modes.join(' · '), 'Game modes this season')

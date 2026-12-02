@@ -27,6 +27,7 @@ const inviteToken = require('../modules/invite-token');
 const leagueCatalog = require('../modules/league-catalog');
 const { selectedLeague, seasonFor } = require('../modules/league-selection');
 const { captainLockMs, captainFocusWeek } = require('../modules/captain');
+const captainWeeks = require('../modules/captain-weeks');
 const { findPoll } = require('../modules/scoring-detectors');
 const { sanitizeSubscription, sanitizePrefs, MAX_SUBSCRIPTIONS } = require('../modules/push-subscription');
 const { DEFAULT_LEAD_MINUTES: CAPTAIN_DEFAULT_LEAD_MINUTES } = require('../modules/captain-reminder');
@@ -410,7 +411,10 @@ router.get('/me/captain', async (req, res) => {
 
         const teamIds = (season.teams || []).map(t => Number(t.id));
         const games = await captainGamesQuery(seasonYear, teamIds);
-        const focus = captainFocusWeek(games, teamIds, Date.now(), CAPTAIN_WEEK_GRACE_MS);
+        // No-Captain weeks (title week if the league turned it off, Army–Navy)
+        // are skipped, so the tile goes straight to the next week that counts.
+        const offWeeks = await captainWeeks.captainOffWeeksForLeague(user.league, seasonYear);
+        const focus = captainFocusWeek(games, teamIds, Date.now(), CAPTAIN_WEEK_GRACE_MS, offWeeks);
         if (!focus) return res.json(none);
 
         const pick = ((season.captains || []).find(c => Number(c.week) === focus.week) || {}).teamId;
@@ -560,6 +564,12 @@ router.patch('/me/captain', async (req, res) => {
             return res.status(400).json({ message: 'That team is not on your roster.' });
         }
 
+        // Neither the manager nor an admin can set one for a no-Captain week.
+        // Clearing one (teamId null) stays allowed: a pick made before the
+        // league turned title week off must still be removable.
+        if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
+            return res.status(400).json({ message: 'No Captain this week.' });
+        }
         const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;
 
         // Lock: the manager's earliest team of the week has kicked off.
@@ -693,6 +703,12 @@ router.patch('/:id/captain', async (req, res) => {
             if (!teamIds.includes(teamId)) {
                 return res.status(400).json({ message: 'That team is not on their roster.' });
             }
+        }
+        // Neither the manager nor an admin can set one for a no-Captain week.
+        // Clearing one (teamId null) stays allowed: a pick made before the
+        // league turned title week off must still be removable.
+        if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
+            return res.status(400).json({ message: 'No Captain this week.' });
         }
         const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;
         if (!Array.isArray(season.captains)) season.captains = [];

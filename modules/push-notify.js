@@ -36,6 +36,7 @@ const seasons = require('./active-season');
 const scoringModule = require('./scoring');
 const { engagementForSeason } = require('./scoring-defaults');
 const { captainFocusWeek, autoCaptainTeamId, captainForWeek, captainWeeklyBonus, resolveCaptain } = require('./captain');
+const captainWeeks = require('./captain-weeks');
 const { isDue, alreadySent, buildCaptainReminderPayload, leadMsFor } = require('./captain-reminder');
 const pushDelivery = require('./push-delivery');
 const { alreadyNoticed, latestRecap, buildRecapNoticePayload } = require('./recap-notice');
@@ -475,7 +476,9 @@ async function notifyFinals(gameIds) {
                 // Captain that season.
                 const eng = engagementForSeason(cfg.engagementBySeason, season);
                 let captainId = null;
-                if (eng.captainEnabled && game.seasonType !== 'postseason') {
+                // Not in a no-Captain week (modules/captain-weeks.js).
+                if (eng.captainEnabled && game.seasonType !== 'postseason'
+                    && !(await captainWeeks.captainOffWeeksFor(season, eng)).has(Number(game.week))) {
                     const prior = ((entry && entry.weeklyScore) || [])
                         .filter(w => w.season !== 'postseason' && Number(w.week) < Number(game.week));
                     captainId = resolveCaptain(entry && entry.captains, game.week, (entry && entry.teams) || [], prior);
@@ -789,6 +792,7 @@ async function notifyFootballCaptainLocks(now) {
         // Captain is per-league, so resolve each league's config once rather
         // than once per manager.
         const captainByLeague = new Map();
+        const offWeeksByLeague = new Map();
         async function captainOn(league) {
             if (captainByLeague.has(league)) return captainByLeague.get(league);
             let on = false;
@@ -825,7 +829,11 @@ async function notifyFootballCaptainLocks(now) {
             if (!roster.length) continue;
 
             const teamIds = roster.map(t => Number(t.id));
-            const focus = captainFocusWeek(games, teamIds, now, CAPTAIN_WEEK_GRACE_MS);
+            // No-Captain weeks get no reminder: the focus skips past them.
+            if (!offWeeksByLeague.has(user.league)) {
+                offWeeksByLeague.set(user.league, await captainWeeks.captainOffWeeksForLeague(user.league, season));
+            }
+            const focus = captainFocusWeek(games, teamIds, now, CAPTAIN_WEEK_GRACE_MS, offWeeksByLeague.get(user.league));
             if (!focus) continue;                                   // season out of reach
             // Their own lead, not a global one.
             if (!isDue(focus.first, now, leadMsFor(user.pushPrefs))) continue;

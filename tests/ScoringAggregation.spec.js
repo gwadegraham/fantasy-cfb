@@ -1,4 +1,5 @@
 const scoringModule = require('../modules/scoring.js');
+const captainWeeks = require('../modules/captain-weeks');
 const { CLAUNTS_DEFAULTS } = require('../modules/scoring-defaults');
 
 // These exercise the aggregation paths that were previously untested and that
@@ -111,6 +112,14 @@ describe('scoring aggregation', () => {
     });
 
     describe('the Captain bonus is recorded on the week row', () => {
+        // No database here: the no-Captain weeks come from a stub.
+        let offWeeks;
+        beforeEach(() => {
+            offWeeks = new Set();
+            jest.spyOn(captainWeeks, 'captainOffWeeksFor').mockImplementation(async () => offWeeks);
+        });
+        afterEach(() => jest.restoreAllMocks());
+
         async function weekRow(base) {
             const user = { _id: 'u1', league: 'graham-league',
                 seasons: [{ season: '2025', teams: [{ id: 333, school: 'Alabama' }], weeklyScore: [], captains: [{ week: 1, teamId: 333 }] }] };
@@ -142,6 +151,19 @@ describe('scoring aggregation', () => {
         it('no bonus, no fields', async () => {
             const row = await weekRow(0);
             expect(row.captainBonus).toBeUndefined();
+        });
+
+        it('a no-Captain week (title week turned off, Army–Navy) pays no bonus', async () => {
+            offWeeks = new Set([1]);
+            const row = await weekRow(4);
+            expect(row).toMatchObject({ score: 4 });
+            expect(row.captainBonus).toBeUndefined();
+            expect(row.captainTeamId).toBeUndefined();
+        });
+
+        it('asks with the season year and that season\'s engagement', async () => {
+            await weekRow(4);
+            expect(captainWeeks.captainOffWeeksFor).toHaveBeenCalledWith(2025, expect.objectContaining({ captainEnabled: true }));
         });
     });
 
