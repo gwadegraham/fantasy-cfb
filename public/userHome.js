@@ -1091,13 +1091,28 @@ function uhTimeLeft(iso) {
 // recap popup's gate; ?captainNotice=1 shows it again for testing. Styled
 // with the recap popup's shell (weekly-recap.css, loaded by the navbar).
 const CAPTAIN_RULE_NOTICE_KEY = 'cc_notice_captain_per_team_v1';
-function uhCaptainRuleNotice(openPicker) {
+//
+// It also says how the default is chosen and names the manager's own
+// default for the week on offer — `state` is GET /users/me/captain's answer,
+// `teamById` the roster by id.
+function uhCaptainRuleNotice(openPicker, state, teamById) {
     const force = new URLSearchParams(location.search).get('captainNotice') === '1';
     try {
         if (!force && window.localStorage.getItem(CAPTAIN_RULE_NOTICE_KEY) === '1') return false;
         window.localStorage.setItem(CAPTAIN_RULE_NOTICE_KEY, '1');
     } catch (e) { if (!force) return false; }   // no storage: never risk showing it every visit
     if (document.querySelector('.cap-notice')) return false;
+    // This manager's default for the next week still open, if any.
+    const st = state || {};
+    const def = !st.locked && st.defaultTeamId != null ? (teamById || {})[st.defaultTeamId] : null;
+    const picked = def && st.teamId != null ? (teamById || {})[st.teamId] : null;
+    const defLine = def
+        ? `<div class="cap-notice-mine">Your default for <b>Week ${escapeHtml(String(st.week))}</b> right now: <b>${escapeHtml(def.school)}</b>`
+            + (picked && picked !== def ? `<span>You’ve picked <b>${escapeHtml(picked.school)}</b>, which replaces it.</span>`
+                : picked ? `<span>You’ve picked it too.</span>`
+                : st.started ? '' : `<span>It can still change as this week’s games finish, until your first tip-off.</span>`)
+            + `</div>`
+        : '';
     const el = document.createElement('div');
     el.className = 'recap-popup-backdrop';
     el.innerHTML = `
@@ -1110,7 +1125,9 @@ function uhCaptainRuleNotice(openPicker) {
                 <li><b>Now:</b> you can change it until your <b>Captain’s own</b> team tips off.</li>
                 <li>You can only switch to a team that <b>hasn’t played yet</b> that week. Teams that have played are greyed out.</li>
                 <li>No pick? Your default still goes in at your first tip-off, and you can swap it until that team plays.</li>
+                <li><b>How the default is chosen:</b> your team with the best average points per game over the earlier weeks. Teams with no games yet rank last; with no history at all, it’s the first team on your roster.</li>
             </ul>
+            ${defLine}
             <div class="cap-notice-actions">
                 <button type="button" class="cap-notice-btn is-primary" data-act="open">Open Captain</button>
                 <button type="button" class="cap-notice-btn" data-act="close">Got it</button>
@@ -1434,7 +1451,7 @@ async function hydrateCaptain(user, activeYear) {
     if (location.hash === '#captain') openDrawer('captain');
     // The per-team lock is basketball's: tell each manager once (not over a
     // picker they arrived at from the lock reminder — they're mid-task).
-    else if (state.sport === 'basketball') uhCaptainRuleNotice(() => openDrawer('captain'));
+    else if (state.sport === 'basketball') uhCaptainRuleNotice(() => openDrawer('captain'), state, teamById);
 }
 
 // Weekly Recap (#212) → Your Week tile. Glance shows the latest week's narrative;

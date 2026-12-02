@@ -313,6 +313,8 @@ describe('the one-time rule notice', () => {
         const n = document.querySelector('.cap-notice');
         expect(n).not.toBeNull();
         expect(n.textContent).toContain('hasn’t played yet');
+        expect(n.textContent).toContain('best average points per game');
+        expect(n.textContent).not.toContain('Your default for');   // STATE carries no defaultTeamId
         n.querySelector('[data-act="close"]').click();
         expect(document.querySelector('.cap-notice')).toBeNull();
         await hydrateCaptain(USER, '2027');
@@ -328,6 +330,25 @@ describe('the one-time rule notice', () => {
         expect(document.querySelector('.cap-notice')).toBeNull();
         expect(document.getElementById('uh-drawer').hidden).toBe(false);
         expect(document.getElementById('uh-drawer-body').textContent).toContain('Pick your 2×');
+    });
+
+    test("names the manager's default for the week on offer, and a pick that replaces it", async () => {
+        const withDefault = Object.assign({}, STATE, { defaultTeamId: 1, teamId: 2 });
+        global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+            ? { engagement: { captainEnabled: true } } : withDefault) }));
+        await hydrateCaptain(USER, '2027');
+        const text = document.querySelector('.cap-notice-mine').textContent.replace(/\s+/g, ' ');
+        expect(text).toContain('Your default for Week 2 right now: Hoops One');
+        expect(text).toContain('You’ve picked Hoops Two, which replaces it.');
+    });
+
+    test('a locked week names no default', async () => {
+        const locked = Object.assign({}, STATE, { defaultTeamId: 1, locked: true, current: undefined });
+        global.fetch = jest.fn(url => Promise.resolve({ ok: true, json: () => Promise.resolve(String(url).startsWith('/scoring-config')
+            ? { engagement: { captainEnabled: true } } : locked) }));
+        await hydrateCaptain(USER, '2027');
+        expect(document.querySelector('.cap-notice')).not.toBeNull();
+        expect(document.querySelector('.cap-notice-mine')).toBeNull();
     });
 
     test('football never sees it', async () => {

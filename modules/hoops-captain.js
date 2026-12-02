@@ -272,7 +272,10 @@ async function captainState({ userId, league, season, week = null, nowMs = Date.
         slate, lockTeamIds,
         // The default that will be doubled if nothing is picked: frozen if
         // it has been (reminder sent, or locked), else as it stands now.
-        autoTeamId: pick == null ? (parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)) : null
+        autoTeamId: pick == null ? (parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)) : null,
+        // The default whether or not a pick overrides it, for the rule
+        // notice (public/userHome.js uhCaptainRuleNotice).
+        defaultTeamId: parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)
     };
     // The week already being played, when the picker has moved on to the
     // next one: what is riding on it, pick or default.

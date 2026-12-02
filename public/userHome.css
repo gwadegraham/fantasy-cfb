@@ -1040,3 +1040,7 @@ body.uh-drawer-open { overflow: hidden; }
 .cap-notice-actions { display: flex; gap: 0.6rem; }
 .cap-notice-btn { flex: 1; min-height: 44px; font: inherit; font-weight: 700; font-size: 0.95rem; border-radius: 10px; border: 1px solid var(--cc-border); background: transparent; color: var(--cc-text); cursor: pointer; }
 .cap-notice-btn.is-primary { background: var(--cc-interactive); border-color: var(--cc-interactive); color: #0F1222; }
+.cap-notice-mine { margin: 0 0 1.1rem; padding: 0.65rem 0.8rem; border: 1px solid var(--cc-border); border-radius: 10px; background: rgba(142, 140, 240, 0.10); color: var(--cc-text); font-size: 0.92rem; line-height: 1.45; }
+.cap-notice-mine span { display: block; margin-top: 0.2rem; color: var(--cc-muted); font-size: 0.82rem; }
+/* Short phones (iPhone SE, 667px): scroll inside the card rather than lose the buttons off-screen. */
+.recap-popup.cap-notice { max-height: calc(100dvh - 2em); overflow-y: auto; }

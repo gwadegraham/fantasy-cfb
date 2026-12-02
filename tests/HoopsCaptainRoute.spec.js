@@ -403,6 +403,10 @@ describe('the per-team Captain lock', () => {
         // The lock now follows the new Captain.
         const after = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
         expect(after.body).toMatchObject({ teamId: 3, lockAt: WED, lockTeamIds: [3], locked: false });
+        // The default is still reported beside a pick, for the rule notice.
+        // (The frozen entry went with the pick, so it is the default as it
+        // stands: the first team, with no history.)
+        expect(after.body).toMatchObject({ autoTeamId: null, defaultTeamId: 1 });
     });
 
     test('never to a team that has already played', async () => {
