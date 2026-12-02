@@ -174,13 +174,12 @@
             <li><a href="/hall-of-fame">Hall of Fame</a></li>
             <li><a href="/rules">Scoring</a></li>
             <li><a href="/draft-room">Draft Room</a></li>
-            <%# Admin-only for now. The page itself has always been reachable at
-                its URL by any member; this just stops it being reachable only by
-                someone who already knows the URL, without putting a mostly-empty
-                bracket in front of the league for the nine months a year the
-                field is a projection. Not on a basketball league (#564): the
-                page is football-only and forces itself back to football. %>
-            <% if (_role === 'Admin' && !(typeof viewerSport !== 'undefined' && viewerSport === 'basketball')) { %>
+            <%# Every member, since Dec 2026 (the playoff is the end of the
+                season the regular-season recap points at). It was Admin-only
+                while the field was a September projection. Not on a basketball
+                league (#564): the page is football-only and forces itself back
+                to football. %>
+            <% if (!(typeof viewerSport !== 'undefined' && viewerSport === 'basketball')) { %>
             <li><a href="/cfp-bracket">CFP Bracket</a></li>
             <% } %>
             <%# The basketball counterpart, in the same slot: Admin only until

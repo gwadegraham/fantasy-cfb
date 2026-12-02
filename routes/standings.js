@@ -15,6 +15,8 @@ const { buildRankingProxy, buildPoolContext, projectTeamPoints } = require('../m
 const { buildProjections, simulateTitleOdds, applyEngagement, attachBankedWeeks } = require('../modules/standings-projection');
 const { buildAdvancedHighlights } = require('../modules/standings-highlights');
 const { buildWeeklyRecaps, indexUpsets, indexHoopsResults, completedWeeks } = require('../modules/weekly-recap');
+const { buildSeasonRecap } = require('../modules/season-recap');
+const CfpBracket = require('../models/cfpBracket');
 // Shared with the classic standings table and My Team, so a tied placement reads
 // the same everywhere.
 const { competitionRanks } = require('../public/league-rank.js');
@@ -560,6 +562,72 @@ async function hoopsRecapInputs(users, seasonNum) {
     };
 }
 
+// The football recap inputs, shared by the weekly and the regular-season
+// recap: an upset index over the drafted teams' completed regular-season games
+// (DraftKings spread, the week's poll for "#3 Georgia"), their weather, and
+// which weeks have fully kicked off. One read of games, lines and polls.
+async function footballRecapInputs(users, seasonNum) {
+    const season = String(seasonNum);
+    // Upset index: drafted teams' completed regular-season games + spreads,
+    // so a rostered underdog win can flavor that week's narrative.
+    const draftedIds = new Set();
+    users.forEach(u => {
+        const s = (u.seasons || []).find(x => String(x.season) === String(season));
+        ((s && s.teams) || []).forEach(t => draftedIds.add(Number(t.id)));
+    });
+    const idList = [...draftedIds];
+    let upsetByGameId = {};
+    let weatherByGameId = {};
+    let completeWeeks = null;
+    if (idList.length) {
+        const allGames = await Game.find(
+            { season: seasonNum, $or: [{ homeId: { $in: idList } }, { awayId: { $in: idList } }] },
+            { id: 1, week: 1, seasonType: 1, startDate: 1, startTimeTbd: 1, homeTeam: 1, awayTeam: 1, homePoints: 1, awayPoints: 1, completed: 1, homeId: 1, awayId: 1, weather: 1, _id: 0 }
+        );
+        const games = allGames.filter(g => g.completed && g.seasonType === 'regular');
+
+        // A week is "complete" for recap purposes once every drafted-team
+        // game in that week has kicked off — i.e. the current time is past
+        // the last game's start. This keeps the popup from firing mid-week
+        // when early games (Thursday/Friday) finish before the Saturday
+        // slate even starts.
+        // The rule itself is in modules/weekly-recap.js (completedWeeks),
+        // including why a TBD kickoff blocks its week rather than dating it.
+        completeWeeks = completedWeeks(allGames, new Date());
+        const betting = await Betting.find({ season: seasonNum, seasonType: 'regular' },
+            // `lines` carries every provider's complete line (moneylines,
+            // over/under, opening numbers). Both readers want one number:
+            // the DraftKings spread, or the first provider's as a fallback.
+            { id: 1, 'lines.provider': 1, 'lines.spread': 1, _id: 0 }).lean();
+        const spreadByGameId = {};
+        betting.forEach(b => {
+            const lines = b.lines || [];
+            const line = lines.find(l => l.provider === 'DraftKings') || lines[0];
+            if (line && typeof line.spread === 'number') spreadByGameId[b.id] = line.spread;
+        });
+
+        // The week's poll (committee once published, else AP — findPoll), so
+        // the upset narrative can name the beaten team's rank ("upset of #3
+        // Georgia") as every other page shows it. Each Ranking doc is one week.
+        const rankByWeek = {};
+        const rankings = await Ranking.find({ season: seasonNum, seasonType: 'regular' }, { week: 1, polls: 1, _id: 0 });
+        rankings.forEach(rk => {
+            const ap = findPoll(rk);
+            if (!ap) return;
+            const byTeam = (rankByWeek[rk.week] = rankByWeek[rk.week] || {});
+            (ap.ranks || []).forEach(r => { if (r.school != null && r.rank != null) byTeam[r.school] = r.rank; });
+        });
+
+        upsetByGameId = indexUpsets(games, spreadByGameId, rankByWeek);
+
+        allGames.forEach(g => {
+            if (g.weather && g.weather.emoji) weatherByGameId[g.id] = g.weather;
+        });
+    }
+
+    return { upsetByGameId, weatherByGameId, completeWeeks };
+}
+
 // Per-manager Weekly Recap: one "here's your week" card per played week for a
 // single manager — score, rank + movement, vs league average, MVP team, and a
 // one-line narrative. Same math as League Highlights, scoped to one user, plus
@@ -601,66 +669,40 @@ router.get('/recap/:league/:season/:userId', async (req, res) => {
             return res.json({ league, ...recap, name });
         }
 
-        // Upset index: drafted teams' completed regular-season games + spreads,
-        // so a rostered underdog win can flavor that week's narrative.
-        const draftedIds = new Set();
-        users.forEach(u => {
-            const s = (u.seasons || []).find(x => String(x.season) === String(season));
-            ((s && s.teams) || []).forEach(t => draftedIds.add(Number(t.id)));
-        });
-        const idList = [...draftedIds];
-        let upsetByGameId = {};
-        let weatherByGameId = {};
-        let completeWeeks = null;
-        if (idList.length) {
-            const allGames = await Game.find(
-                { season: seasonNum, $or: [{ homeId: { $in: idList } }, { awayId: { $in: idList } }] },
-                { id: 1, week: 1, seasonType: 1, startDate: 1, startTimeTbd: 1, homeTeam: 1, awayTeam: 1, homePoints: 1, awayPoints: 1, completed: 1, homeId: 1, awayId: 1, weather: 1, _id: 0 }
-            );
-            const games = allGames.filter(g => g.completed && g.seasonType === 'regular');
-
-            // A week is "complete" for recap purposes once every drafted-team
-            // game in that week has kicked off — i.e. the current time is past
-            // the last game's start. This keeps the popup from firing mid-week
-            // when early games (Thursday/Friday) finish before the Saturday
-            // slate even starts.
-            // The rule itself is in modules/weekly-recap.js (completedWeeks),
-            // including why a TBD kickoff blocks its week rather than dating it.
-            completeWeeks = completedWeeks(allGames, new Date());
-            const betting = await Betting.find({ season: seasonNum, seasonType: 'regular' },
-                // `lines` carries every provider's complete line (moneylines,
-                // over/under, opening numbers). Both readers want one number:
-                // the DraftKings spread, or the first provider's as a fallback.
-                { id: 1, 'lines.provider': 1, 'lines.spread': 1, _id: 0 }).lean();
-            const spreadByGameId = {};
-            betting.forEach(b => {
-                const lines = b.lines || [];
-                const line = lines.find(l => l.provider === 'DraftKings') || lines[0];
-                if (line && typeof line.spread === 'number') spreadByGameId[b.id] = line.spread;
-            });
-
-            // The week's poll (committee once published, else AP — findPoll), so
-            // the upset narrative can name the beaten team's rank ("upset of #3
-            // Georgia") as every other page shows it. Each Ranking doc is one week.
-            const rankByWeek = {};
-            const rankings = await Ranking.find({ season: seasonNum, seasonType: 'regular' }, { week: 1, polls: 1, _id: 0 });
-            rankings.forEach(rk => {
-                const ap = findPoll(rk);
-                if (!ap) return;
-                const byTeam = (rankByWeek[rk.week] = rankByWeek[rk.week] || {});
-                (ap.ranks || []).forEach(r => { if (r.school != null && r.rank != null) byTeam[r.school] = r.rank; });
-            });
-
-            upsetByGameId = indexUpsets(games, spreadByGameId, rankByWeek);
-
-            allGames.forEach(g => {
-                if (g.weather && g.weather.emoji) weatherByGameId[g.id] = g.weather;
-            });
-        }
-
+        const { upsetByGameId, weatherByGameId, completeWeeks } = await footballRecapInputs(users, seasonNum);
         const recap = buildWeeklyRecaps({ user, leagueUsers: users, season, upsetByGameId, completeWeeks, weatherByGameId });
         const name = `${user.firstName || ''} ${user.lastName ? user.lastName[0] + '.' : ''}`.trim();
         res.json({ league, ...recap, name });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Regular Season Recap: one manager's whole regular season as a story, ready
+// once the season's CFP bracket is stored (Selection Sunday). Football only.
+// The bracket is read FIRST, by itself: the popup asks for this on every page
+// load in December until it has been seen, and before Selection Sunday the
+// answer is a single small lookup, not the league's rosters.
+router.get('/season-recap/:league/:season/:userId', async (req, res) => {
+    try {
+        const { league, userId } = req.params;
+        let season = req.params.season;
+        if (season === 'latest') season = String(seasonForLeague(league));
+        const seasonNum = Number(season);
+        const empty = { league, season: seasonNum, userId, ready: false, slides: [] };
+        if (sportForLeague(league) === 'basketball' || !Number.isFinite(seasonNum)) return res.json(empty);
+
+        const bracket = await CfpBracket.findOne({ season: seasonNum }, { participants: 1, _id: 0 }).lean();
+        if (!bracket || !(bracket.participants || []).length) return res.json(empty);
+
+        const users = await franchiseRepo.byLeagueAndSeason(league, seasonNum,
+            { fields: ['firstName', 'lastName', 'avatarUrl', 'color', 'seasons'] });
+        const user = users.find(u => String(u._id) === String(userId));
+        if (!user) return res.json(empty);
+
+        const { upsetByGameId } = await footballRecapInputs(users, seasonNum);
+        const recap = buildSeasonRecap({ user, leagueUsers: users, season: seasonNum, bracket, upsetByGameId });
+        res.json({ league, ...recap });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }

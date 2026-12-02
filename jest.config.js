@@ -50,6 +50,15 @@ module.exports = {
         "/tests/"
     ],
     coverageThreshold: {
+        // The Regular Season Recap. Every slide is a branch that appears only
+        // when it has something to say, so a slide that silently never shows
+        // (the H2H record did, before review) is a coverage drop here.
+        "./modules/season-recap.js": {
+            statements: 95,
+            branches: 75,
+            functions: 95,
+            lines: 95
+        },
         // Best Bets ranks real-money legs for the group. The ranking rules that
         // matter most are short branches (trap removal, the no-leak SP+
         // fallback, DK excluded from its own consensus), so branches is the
