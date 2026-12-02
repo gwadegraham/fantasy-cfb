@@ -565,7 +565,9 @@ router.patch('/me/captain', async (req, res) => {
         }
 
         // Neither the manager nor an admin can set one for a no-Captain week.
-        if ((await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
+        // Clearing one (teamId null) stays allowed: a pick made before the
+        // league turned title week off must still be removable.
+        if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
             return res.status(400).json({ message: 'No Captain this week.' });
         }
         const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;
@@ -703,7 +705,9 @@ router.patch('/:id/captain', async (req, res) => {
             }
         }
         // Neither the manager nor an admin can set one for a no-Captain week.
-        if ((await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
+        // Clearing one (teamId null) stays allowed: a pick made before the
+        // league turned title week off must still be removable.
+        if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
             return res.status(400).json({ message: 'No Captain this week.' });
         }
         const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;

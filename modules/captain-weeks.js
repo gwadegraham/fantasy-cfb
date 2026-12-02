@@ -38,6 +38,11 @@ function isArmyNavy(g) {
     return isRegular(g) && ids.includes(ARMY_ID) && ids.includes(NAVY_ID);
 }
 
+// FBS has ten title games in one week. A week needs at least this many to
+// count, so a lone FCS/HBCU title game stored before the FBS ones (SIAC sits
+// in week 12) can't be mistaken for title week.
+const MIN_TITLE_GAMES = 3;
+
 // The week holding the most conference title games, or null before they are
 // scheduled. A majority, not the first match, so one stray note can't move it.
 function championshipWeek(games) {
@@ -47,7 +52,9 @@ function championshipWeek(games) {
         count[w] = (count[w] || 0) + 1;
     });
     let best = null;
-    Object.keys(count).forEach(w => { if (best == null || count[w] > count[best]) best = w; });
+    Object.keys(count).forEach(w => {
+        if (count[w] >= MIN_TITLE_GAMES && (best == null || count[w] > count[best])) best = w;
+    });
     return best == null ? null : Number(best);
 }
 

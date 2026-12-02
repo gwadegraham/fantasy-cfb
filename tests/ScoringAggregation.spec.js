@@ -118,6 +118,7 @@ describe('scoring aggregation', () => {
             offWeeks = new Set();
             jest.spyOn(captainWeeks, 'captainOffWeeksFor').mockImplementation(async () => offWeeks);
         });
+        afterEach(() => jest.restoreAllMocks());
 
         async function weekRow(base) {
             const user = { _id: 'u1', league: 'graham-league',

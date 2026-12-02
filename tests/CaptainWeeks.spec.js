@@ -19,7 +19,7 @@ const usersRouter = require('../routes/users');
 const scoringConfigRouter = require('../routes/scoringConfig');
 const captainWeeks = require('../modules/captain-weeks');
 const { captainFocusWeek } = require('../modules/captain');
-const { expectedCaptain, applyEngagement } = require('../modules/standings-projection');
+const { expectedCaptain, applyEngagement, expectedH2H } = require('../modules/standings-projection');
 const { captainFor } = require('../modules/game-fantasy');
 
 const { isConferenceChampionship, championshipWeek, armyNavyWeek, captainOffWeeks, ARMY_ID, NAVY_ID } = captainWeeks;
@@ -35,6 +35,7 @@ const SEASON_GAMES = [
     reg(13, { homeId: UGA, awayId: 1 }),
     reg(14, { notes: 'SEC Championship', homeId: BAMA, awayId: UGA }),
     reg(14, { notes: 'Big Ten Championship', homeId: OSU, awayId: IND }),
+    reg(14, { notes: 'Big 12 Championship', homeId: 2641, awayId: 252 }),
     reg(14, { notes: 'FCS Championship - Second Round', homeId: 900, awayId: 901 }),
     reg(14, { notes: 'Division III Championship - Third Round', homeId: 902, awayId: 903 }),
     reg(15, { homeId: NAVY_ID, awayId: ARMY_ID }),
@@ -45,14 +46,20 @@ const SEASON_GAMES = [
 describe('detection', () => {
     test('a conference title game, not an FCS / D-III playoff round or a postseason final', () => {
         expect(isConferenceChampionship(SEASON_GAMES[1])).toBe(true);
-        expect(isConferenceChampionship(SEASON_GAMES[3])).toBe(false);
         expect(isConferenceChampionship(SEASON_GAMES[4])).toBe(false);
-        expect(isConferenceChampionship(SEASON_GAMES[7])).toBe(false);
+        expect(isConferenceChampionship(SEASON_GAMES[5])).toBe(false);
+        expect(isConferenceChampionship(SEASON_GAMES[8])).toBe(false);
     });
 
     test('title week and Army–Navy week', () => {
         expect(championshipWeek(SEASON_GAMES)).toBe(14);
         expect(armyNavyWeek(SEASON_GAMES)).toBe(15);
+    });
+
+    test('a lone FCS/HBCU title game is not title week (SIAC is stored in week 12)', () => {
+        const siac = [reg(12, { notes: 'SIAC Championship Game', homeId: 950, awayId: 951 })];
+        expect(championshipWeek(siac)).toBeNull();
+        expect(championshipWeek(SEASON_GAMES.concat(siac))).toBe(14);
     });
 
     test('a single stray note does not move title week', () => {
@@ -106,6 +113,18 @@ describe('consumers that take the set', () => {
         expect(m[0].expCaptain).toBe(5);
     });
 
+    test('the projected H2H matchup does not double the captain in an off week', () => {
+        // Both sides captain their best team. A: one team, 6 -> 12. B: eight
+        // 1-point teams, 8 -> 9. Doubled, A wins; undoubled (6 v 8), B does.
+        const a = { userId: 'a', byWeek: { 14: [{ teamId: BAMA, games: [{ winProb: 1, pointsIfWin: 6 }] }] } };
+        const b = { userId: 'b', byWeek: { 14: [1, 2, 3, 4, 5, 6, 7, 8].map(id => ({ teamId: id, games: [{ winProb: 1, pointsIfWin: 1 }] })) } };
+        const mk = u => (u === 'a' ? a : b);
+        const run = offWeeks => expectedH2H([mk('a'), mk('b')], ['a', 'b'], [14], 3, 0, undefined, true,
+            { enabled: true, multiplier: 2, offWeeks });
+        expect(run(undefined).a).toBeCloseTo(3);
+        expect(run(new Set([14])).b).toBeCloseTo(3);
+    });
+
     test('the game page shows no captain multiplier in an off week', () => {
         const franchise = { seasons: [{ season: SEASON, teams: [{ id: BAMA }], captains: [{ week: 14, teamId: BAMA }], weeklyScore: [] }] };
         const game = { week: 14, seasonType: 'regular' };
@@ -151,6 +170,9 @@ describe('with the database', () => {
             await Game.create([
                 { id: 1, season: SEASON, week: 14, seasonType: 'regular', notes: 'SEC Championship', startDate: FUTURE, startTimeTbd: false,
                   neutralSite: true, conferenceGame: false, homeId: BAMA, homeTeam: 'Alabama', awayId: UGA, awayTeam: 'Georgia', completed: false },
+                ...['Big Ten Championship', 'ACC Championship'].map((notes, i) => ({ id: 10 + i, season: SEASON, week: 14, seasonType: 'regular',
+                  notes, startDate: FUTURE, startTimeTbd: false, neutralSite: true, conferenceGame: false,
+                  homeId: 700 + i, homeTeam: 'H', awayId: 710 + i, awayTeam: 'A', completed: false })),
                 { id: 2, season: SEASON, week: 15, seasonType: 'regular', startDate: '2099-12-12T20:00:00.000Z', startTimeTbd: false,
                   neutralSite: true, conferenceGame: false, homeId: NAVY_ID, homeTeam: 'Navy', awayId: ARMY_ID, awayTeam: 'Army', completed: false }
             ]);
@@ -193,6 +215,16 @@ describe('with the database', () => {
             expect(an.status).toBe(400);
             const fr = await (require('../models/franchise')).findOne({ accountId: user._id }).lean();
             expect(fr.seasons[0].captains || []).toEqual([]);
+        });
+
+        test('a pick made before the switch can still be cleared', async () => {
+            await seed({ champWeek: false });
+            const Franchise = require('../models/franchise');
+            await Franchise.updateOne({ accountId: user._id }, { $set: { 'seasons.0.captains': [{ week: 14, teamId: BAMA }] } });
+            const res = await request(appAs([], true)).patch('/users/me/captain').send({ season: SEASON, week: 14, teamId: null });
+            expect(res.status).toBe(200);
+            const fr = await Franchise.findOne({ accountId: user._id }).lean();
+            expect(fr.seasons[0].captains).toEqual([]);
         });
 
         test('nor can an admin set one for them', async () => {
