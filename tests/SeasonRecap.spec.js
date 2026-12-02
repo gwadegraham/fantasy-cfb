@@ -123,6 +123,8 @@ describe('buildSeasonRecap numbers', () => {
         const r = buildSeasonRecap({ user: f.B, leagueUsers: f.users, season: 2026, bracket: f.bracket });
         expect(r.rank).toBe(2);
         expect(r.slides.find(s => s.id === 'rank').sub).toBe('39 pts back of 1st');
+        // Bowls score too: the standing is framed as the postseason, not the playoff.
+        expect(r.slides.find(s => s.id === 'rank').kicker).toBe('Heading into the postseason');
     });
 
     test('the upset of the year is the biggest underdog win on the roster', () => {

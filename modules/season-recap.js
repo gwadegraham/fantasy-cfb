@@ -190,7 +190,7 @@ function buildSeasonSlides(r) {
         const sub = r.leadGap != null ? `${r.leadGap} pts clear of 2nd`
             : r.rank === 1 ? 'tied at the top'
             : `${r.leaderGap} pts back of 1st`;
-        slides.push({ id: 'rank', kicker: 'Heading into the playoff', title: 'Where you finished', big: rankPlace, sub, tone: r.rank === 1 ? 'good' : 'neutral' });
+        slides.push({ id: 'rank', kicker: 'Heading into the postseason', title: 'Where you finished', big: rankPlace, sub, tone: r.rank === 1 ? 'good' : 'neutral' });
     }
 
     if (r.weeks > 1 && r.best) {
