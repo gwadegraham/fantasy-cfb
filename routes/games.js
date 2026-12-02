@@ -16,6 +16,7 @@ const { DEFAULTS: DEFAULT_LEAGUES } = require('../modules/league-catalog');
 const scoring = require('../modules/scoring');
 const { sideRead, stakeFor, captainFor } = require('../modules/game-fantasy');
 const { engagementForSeason } = require('../modules/scoring-defaults');
+const captainWeeks = require('../modules/captain-weeks');
 const { massCreateInputError, gamesResponseError, stripAbsentScores } = require('../modules/retrieve-games');
 const { pickLogo } = require('../public/logo.js');
 const { getLivePlays, summarizeForStorage, isFinalPayload } = require('../modules/live-plays');
@@ -443,12 +444,13 @@ router.get('/fantasy/:league/:gameId', async (req, res) => {
                 const rankings = await scoring.getRankingsForGame(game, game.week, game.season);
                 const bracket = await scoring.getBracketForGame(game, game.season);
                 const engagement = engagementForSeason(resolved.engagementBySeason, game.season);
+                const offWeeks = engagement.captainEnabled ? await captainWeeks.captainOffWeeksFor(game.season, engagement) : null;
                 ['away', 'home'].forEach(which => {
                     const side = out[which];
                     if (!side.owner) return;
                     Object.assign(side, stakeFor(scoring.evaluate, cfg, game, side.teamId, rankings, bracket));
                     const franchise = users.find(u => String(u._id) === String(side.owner.userId));
-                    const mult = captainFor(franchise, game.season, game, side.teamId, engagement);
+                    const mult = captainFor(franchise, game.season, game, side.teamId, engagement, offWeeks);
                     if (mult) side.captain = { multiplier: mult };
                 });
             } catch (e) {

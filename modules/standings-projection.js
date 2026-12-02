@@ -255,10 +255,13 @@ function expectedCaptainWeek(teamsThisWeek, multiplier) {
 // games are what gets doubled, not whichever team would be best now. A
 // week whose captain has no game left adds nothing more (its bonus so far
 // is banked).
-function expectedCaptain(byWeek, multiplier, maxWeek, captainWeek) {
+// `offWeeks` (optional Set): football weeks with no Captain at all
+// (modules/captain-weeks.js — title week if turned off, Army–Navy).
+function expectedCaptain(byWeek, multiplier, maxWeek, captainWeek, offWeeks) {
     let total = 0;
     Object.keys(byWeek || {}).forEach(w => {
         if (maxWeek && Number(w) > maxWeek) return;
+        if (offWeeks && offWeeks.has(Number(w))) return;
         const fixed = captainWeek && captainWeek[w] !== undefined ? captainWeek[w] : undefined;
         if (fixed !== undefined) {
             const t = (byWeek[w] || []).find(x => Number(x.teamId) === Number(fixed));
@@ -359,7 +362,8 @@ function expectedH2H(managers, ids, weeks, winBonus, tieBonus, scheduleWeeks, ex
     // remaining games with the captain's doubled.
     const exactEntries = (m, w) => {
         const list = (m.byWeek || {})[w] || [];
-        const mult = captain && captain.enabled && !(captain.maxWeek && w > captain.maxWeek) ? (captain.multiplier || 2) : 1;
+        const mult = captain && captain.enabled && !(captain.maxWeek && w > captain.maxWeek)
+            && !(captain.offWeeks && captain.offWeeks.has(Number(w))) ? (captain.multiplier || 2) : 1;
         const fixed = m.captainWeek && m.captainWeek[w] !== undefined ? m.captainWeek[w] : undefined;
         const pick = mult > 1 ? captainIndex(list, fixed) : -1;
         const out2 = [];
@@ -407,7 +411,7 @@ function applyEngagement(managers, engagement, opts = {}) {
     const eng = engagement || {};
     if (eng.captainEnabled) {
         managers.forEach(m => {
-            m.expCaptain = expectedCaptain(m.byWeek, eng.captainMultiplier, opts.captainMaxWeek, opts.h2hExact ? m.captainWeek : undefined);
+            m.expCaptain = expectedCaptain(m.byWeek, eng.captainMultiplier, opts.captainMaxWeek, opts.h2hExact ? m.captainWeek : undefined, opts.captainOffWeeks);
             m.projectedFinal = Math.round(m.projectedFinal + m.expCaptain);
         });
     }
@@ -419,7 +423,7 @@ function applyEngagement(managers, engagement, opts = {}) {
             ? opts.pinnedIds.filter(id => managers.some(m => m.userId === id))
             : managers.map(m => m.userId);
         const h = expectedH2H(managers, ids, weeks, eng.h2hWinBonus || 0, eng.h2hTieBonus || 0, opts.scheduleWeeks, !!opts.h2hExact,
-            { enabled: !!eng.captainEnabled, multiplier: eng.captainMultiplier, maxWeek: opts.captainMaxWeek });
+            { enabled: !!eng.captainEnabled, multiplier: eng.captainMultiplier, maxWeek: opts.captainMaxWeek, offWeeks: opts.captainOffWeeks });
         managers.forEach(m => {
             m.expH2H = h[m.userId] || 0;
             m.projectedFinal = Math.round(m.projectedFinal + m.expH2H);
@@ -480,6 +484,8 @@ function simulateTitleOdds(managers, N, opts = {}) {
                 });
                 // No Captain past the last week it covers (basketball).
                 perWeek[w] = (opts.captainMaxWeek && w > opts.captainMaxWeek) ? -1 : bestIdx;
+                // Nor in a no-Captain week (football title week / Army–Navy).
+                if (opts.captainOffWeeks && opts.captainOffWeeks.has(Number(w))) perWeek[w] = -1;
                 // A week under way already has its captain (h2hExact; see
                 // attachBankedWeeks): that team, or none if it is done.
                 if (opts.h2hExact && perWeek[w] !== -1 && m.captainWeek && m.captainWeek[w] !== undefined) {

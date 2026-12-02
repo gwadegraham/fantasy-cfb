@@ -24,6 +24,7 @@ const { findPoll } = require('../modules/scoring-detectors');
 const { holdUntil } = require('../modules/league-scoreboard');
 const { pickLogo } = require('../public/logo.js');
 const { resolveCaptain, autoCaptainTeamId } = require('../modules/captain');
+const captainWeeks = require('../modules/captain-weeks');
 const { sportForLeague } = require('../modules/active-season');
 const { selectedLeague } = require('../modules/league-selection');
 const { hydrateRosters } = require('../modules/roster-teams');
@@ -495,8 +496,11 @@ async function footballProjections(league, season) {
             return resolveCaptain(s.captains, w, s.teams, prior);
         } : null
     });
+    // captainOffWeeks: title week (if the league turned it off) and Army–Navy
+    // carry no Captain (modules/captain-weeks.js), so none is projected there.
     const engOpts = { pinnedIds: pinnedH2HIds(cfgDoc, season) || managers.map(m => m.userId).sort(), maxWeek: H2H_MAX_WEEK,
-        scheduleWeeks: footballH2HWeeks(games), h2hExact: true };
+        scheduleWeeks: footballH2HWeeks(games), h2hExact: true,
+        captainOffWeeks: engagement.captainEnabled ? await captainWeeks.captainOffWeeksFor(season, engagement) : undefined };
     applyEngagement(managers, engagement, engOpts);
 
     // 20000, not 5000. The odds used to cluster at 0 and 90-100, where a
@@ -1015,8 +1019,11 @@ router.get('/h2h/:league/:season', async (req, res) => {
         const capEnabled = !!eng.captainEnabled;
         const capMult = eng.captainMultiplier || 2;
         const capCache = {};
+        // Football's no-Captain weeks (modules/captain-weeks.js).
+        const capOff = capEnabled && !isHoops ? await captainWeeks.captainOffWeeksFor(seasonNum, eng) : null;
         const captainOf = (id, w) => {
             if (!capEnabled) return null;
+            if (capOff && capOff.has(Number(w))) return null;
             const key = id + ':' + w;
             if (key in capCache) return capCache[key];
             const s = seasonById[id];
