@@ -44,7 +44,20 @@ async function cachedRanks(season, week, now = Date.now()) {
     rankCache.set(key, { at: now, ranks });
     return ranks;
 }
-function clearRankCache() { rankCache.clear(); weekCache.clear(); clearNetCache(); hoopsAp.clearCache(); }
+function clearRankCache() { rankCache.clear(); weekCache.clear(); torvikCache.clear(); clearNetCache(); hoopsAp.clearCache(); }
+
+// Today's T-Rank for one team, cached like the ranks: the snapshot changes
+// twice a day, and a game preview builds two team pages. A failed read is
+// not cached.
+const torvikCache = new Map();
+async function cachedTorvik(season, id, now = Date.now()) {
+    const key = `${season}:${id}`;
+    const hit = torvikCache.get(key);
+    if (hit && now - hit.at < RANK_TTL_MS) return hit.value;
+    const value = await latestTorvik(season, [id]);
+    torvikCache.set(key, { at: now, value });
+    return value;
+}
 
 // THE week a game still to play is quadranted against: the latest week of
 // the season in which ANY game has gone final. Season-wide, not per team —
@@ -297,7 +310,7 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
         // A failed read costs today's T-Rank, not the page: the chip falls
         // back to the preseason import.
         // Not on a past season: its last snapshot is not "today".
-        past ? {} : latestTorvik(yr, [id]).catch(err => {
+        past ? {} : cachedTorvik(yr, id).catch(err => {
             console.error(`hoops team page ${id}: current T-Rank not read: ${err.message}`);
             return {};
         }),
@@ -416,8 +429,11 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
     const standings = standingsFrom(confTeams, confGames);
 
     const pre = team.preseason || {};
-    const oes = rated.map(t => t.preseason.adjOE);
-    const des = rated.map(t => t.preseason.adjDE);
+    // Finite values only: rankAmong compares with < and >, and null < 90
+    // is true (null is 0), so one team with no adjDE pushed every other
+    // team's defense down a place.
+    const oes = rated.map(t => t.preseason.adjOE).filter(Number.isFinite);
+    const des = rated.map(t => t.preseason.adjDE).filter(Number.isFinite);
 
     return {
         season: yr,
@@ -439,9 +455,14 @@ async function build(teamId, { season, league = null, viewerId = null, now = Dat
         // preview's tape show. NOT the quadrant rank: scoring grades on a
         // Torvik/CBBD blend, then the NET (modules/hoops-ranks.js), which
         // each game carries as `quadrantRank`.
+        // Also the Efficiency card and the game preview's win probability.
         torvik: torvikNow[String(id)]
             ? { ...torvikNow[String(id)], current: true }
-            : (pre.rank != null ? { rank: pre.rank, adjOE: pre.adjOE ?? null, adjDE: pre.adjDE ?? null, week: null, current: false } : null),
+            : (pre.rank != null ? {
+                rank: pre.rank, adjOE: pre.adjOE ?? null, adjDE: pre.adjDE ?? null, barthag: pre.barthag ?? null,
+                oeRank: rankAmong(oes, pre.adjOE, true), deRank: rankAmong(des, pre.adjDE, false),
+                ratedTeams: rated.length, week: null, current: false
+            } : null),
         // The official NCAA NET and its Quad records as ncaa.com shows them
         // today (#533), or null before it publishes. NOT the quadrants in
         // `games`: NCAA re-sorts its quadrants daily on the current NET,

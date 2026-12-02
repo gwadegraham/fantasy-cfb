@@ -260,10 +260,18 @@ describe('build', () => {
     // The T-Rank chip's number: Torvik TODAY, not the October import.
     test("torvik: today's snapshot when there is one, else the preseason import, flagged", async () => {
         let p = await teamPage.build(1, { season: SEASON });
-        expect(p.torvik).toEqual({ rank: 1, adjOE: 120, adjDE: 90, week: null, current: false });
-        await HoopsTorvikRank.create(TEAMS.map((t, i) => ({ season: SEASON, week: 6, teamId: t.id, rank: [3, 1, 300, 40][i], adjOE: 119, adjDE: 93 })));
+        // Preseason fallback: the same places in the field as the preseason block.
+        expect(p.torvik).toEqual({ rank: 1, adjOE: 120, adjDE: 90, barthag: 0.96, oeRank: 2, deRank: 1, ratedTeams: 4, week: null, current: false });
+        await HoopsTorvikRank.create(TEAMS.map((t, i) => ({
+            season: SEASON, week: 6, teamId: t.id, rank: [3, 1, 300, 40][i],
+            adjOE: [119, 122, 95, 118][i], adjDE: [93, 90, 110, 96][i], barthag: [0.93, 0.97, 0.1, 0.85][i]
+        })));
+        // Cached for RANK_TTL_MS like the ranks: a new snapshot shows once
+        // the cache turns over.
+        expect((await teamPage.build(1, { season: SEASON })).torvik.current).toBe(false);
+        teamPage.clearRankCache();
         p = await teamPage.build(1, { season: SEASON });
-        expect(p.torvik).toEqual({ rank: 3, adjOE: 119, adjDE: 93, week: 6, current: true });
+        expect(p.torvik).toEqual({ rank: 3, adjOE: 119, adjDE: 93, barthag: 0.93, oeRank: 2, deRank: 2, ratedTeams: 4, week: 6, current: true });
         // The draft's preseason block is untouched.
         expect(p.preseason.rank).toBe(1);
     });
@@ -280,6 +288,14 @@ describe('build', () => {
         const p = await teamPage.build(1, { season: SEASON });
         expect(p.torvik).toMatchObject({ rank: 1, current: false });
         expect(err.mock.calls.some(c => /current T-Rank not read/.test(c[0]))).toBe(true);
+    });
+
+    // One rated team with no adjDE must not count as a better defense
+    // (null < 92 is true in JS): Florida's 92 is 2nd of the four that have one.
+    test('a missing preseason adjDE is not counted as a better defense', async () => {
+        await HoopsTeam.updateOne({ id: 3, season: SEASON }, { $set: { 'preseason.adjDE': null } });
+        const p = await teamPage.build(2, { season: SEASON });
+        expect(p.preseason.deRank).toBe(2);
     });
 
     test('a team with no preseason numbers has no preseason block', async () => {

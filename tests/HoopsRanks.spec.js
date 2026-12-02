@@ -589,9 +589,12 @@ describe('latestTorvik: the T-Rank to display', () => {
         await field();
         await torvikWeek(1, [1, 2, 3, 4, 5]);
         await torvikWeek(6, [5, 4, 3, 2, 1]);
+        // Team 1 is rank 5: adjOE 105 is the BEST offense (higher is
+        // better), adjDE 95 the WORST defense (lower is better), places in
+        // the whole field of five, not among the two asked for.
         expect(await latestTorvik(SEASON, [1, 5])).toEqual({
-            1: { rank: 5, adjOE: 105, adjDE: 95, week: 6 },
-            5: { rank: 1, adjOE: 101, adjDE: 91, week: 6 }
+            1: { rank: 5, adjOE: 105, adjDE: 95, barthag: null, oeRank: 1, deRank: 5, ratedTeams: 5, week: 6 },
+            5: { rank: 1, adjOE: 101, adjDE: 91, barthag: null, oeRank: 5, deRank: 1, ratedTeams: 5, week: 6 }
         });
     });
 
@@ -613,7 +616,14 @@ describe('latestTorvik: the T-Rank to display', () => {
 
     test('a snapshot row with no efficiencies reads them as null', async () => {
         await HoopsTorvikRank.create({ season: SEASON, week: 2, teamId: 1, rank: 7 });
-        expect(await latestTorvik(SEASON, [1])).toEqual({ 1: { rank: 7, adjOE: null, adjDE: null, week: 2 } });
+        expect(await latestTorvik(SEASON, [1])).toEqual({
+            1: { rank: 7, adjOE: null, adjDE: null, barthag: null, oeRank: null, deRank: null, ratedTeams: 0, week: 2 }
+        });
+    });
+
+    test('carries barthag for the win probability', async () => {
+        await HoopsTorvikRank.create({ season: SEASON, week: 2, teamId: 1, rank: 7, barthag: 0.91 });
+        expect((await latestTorvik(SEASON, [1]))['1'].barthag).toBe(0.91);
     });
 });
 

@@ -375,7 +375,11 @@
             + '<span class="hg-mark" aria-hidden="true"></span><span class="hg-ball" aria-hidden="true">🏀</span></div>'
             + '<div class="hg-wp-head"><span><b>' + pct(a) + '%</b> <span class="nm">' + esc(d.away.school) + '</span></span>'
             + '<span><span class="nm">' + esc(d.home.school) + '</span> <b>' + pct(p) + '%</b></span></div>'
-            + '<div class="hg-wp-foot">From Torvik ratings' + (d.game.neutralSite ? ', neutral floor' : ', with home court')
+            // No source name in the copy: players do not need to know where
+            // a number came from. Which ratings, though, they do.
+            + '<div class="hg-wp-foot">From '
+            + ({ today: 'today’s', week: 'this week’s' }[d.preview.ratingsAsOf] || 'preseason') + ' ratings'
+            + (d.game.neutralSite ? ', neutral floor' : ', with home court')
             + (d.game.live ? ', before tip-off — not updated during the game' : '') + '.</div></div>';
     }
 

@@ -202,8 +202,10 @@
             + cell((margin > 0 ? '+' : '') + margin.toFixed(1), 'Margin') + '</div>';
     }
 
+    // Today's ratings (the newest weekly snapshot), else the preseason
+    // import's — the same numbers as the T-Rank chip and the game tape.
     function efficiency(d) {
-        var p = d.preseason;
+        var p = d.torvik;
         if (!p || p.adjOE == null || p.adjDE == null) return '';
         var pct = function (x) { return Math.max(2, Math.min(100, Math.round(x))); };
         var row = function (label, width, value, sub) {
@@ -211,7 +213,7 @@
                 + '<span class="v">' + value + '<small>' + sub + '</small></span></div>';
         };
         var of = p.ratedTeams ? ' of ' + p.ratedTeams : '';
-        return '<h2 class="sp-h">Efficiency<small>Torvik preseason · points per 100 possessions</small></h2><div class="sp-card ht-eff">'
+        return '<h2 class="sp-h">Efficiency<small>' + (p.current ? 'Today' : 'Preseason') + ' · points per 100 possessions</small></h2><div class="sp-card ht-eff">'
             + row('Offense', (p.adjOE - 90) / 35 * 100, fixed(p.adjOE, 1), p.oeRank ? '#' + p.oeRank + of : '')
             + row('Defense', (125 - p.adjDE) / 35 * 100, fixed(p.adjDE, 1), p.deRank ? '#' + p.deRank + of : '')
             + row('Net', ((p.adjOE - p.adjDE) + 10) / 45 * 100, (p.adjOE >= p.adjDE ? '+' : '') + fixed(p.adjOE - p.adjDE, 1),

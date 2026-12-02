@@ -29,7 +29,7 @@ function payload(o) {
         season: 2027,
         team: { id: 72, school: 'Duke', mascot: 'Blue Devils', conference: 'ACC', color: '#013088', logo: 'https://x/d.png', venue: 'Cameron Indoor Stadium' },
         preseason: { rank: 1, adjOE: 120.8, adjDE: 91, barthag: 0.9629, projectedRecord: '26-6', oeRank: 3, deRank: 1, ratedTeams: 365 },
-        torvik: { rank: 1, adjOE: 120.8, adjDE: 91, week: 6, current: true },
+        torvik: { rank: 1, adjOE: 120.8, adjDE: 91, barthag: 0.9629, oeRank: 3, deRank: 1, ratedTeams: 365, week: 6, current: true },
         owner: { franchiseName: 'Hoop Dreams', firstName: 'Garrett' },
         quadrantValues: { 1: 5, 2: 3, 3: 1, 4: 0 },
         games: [
@@ -338,6 +338,32 @@ test('the Q chip names the rank its quadrant is graded on; no rank, no tooltip',
     expect(florida.querySelector('.ht-qt').getAttribute('title')).toBe('Q1: opponent ranked #34 (blended efficiency rank, then NET), adjusted for venue');
     const army = Array.from(document.querySelectorAll('.sp-gr')).find(n => n.textContent.includes('Army'));
     expect(army.querySelector('.ht-qt').hasAttribute('title')).toBe(false);
+});
+
+// The Efficiency card reads the same ratings as the T-Rank chip: today's,
+// else preseason, and its subtitle says which — never whose.
+describe('Efficiency card', () => {
+    const card = () => Array.from(document.querySelectorAll('h2.sp-h')).find(h => /^Efficiency/.test(h.textContent));
+    test("today's offense, defense and places", async () => {
+        await render(payload({ torvik: { rank: 3, adjOE: 117.4, adjDE: 93.1, barthag: 0.93, oeRank: 12, deRank: 7, ratedTeams: 365, week: 6, current: true } }));
+        tab('stats');
+        expect(card().textContent).toBe('EfficiencyToday · points per 100 possessions');
+        const eff = card().nextElementSibling.textContent;
+        expect(eff).toContain('117.4');
+        expect(eff).toContain('#12 of 365');
+        expect(eff).toContain('#7 of 365');
+        expect(eff).not.toContain('120.8');
+    });
+    test('preseason, labelled so, before any snapshot', async () => {
+        await render(payload({ torvik: { rank: 1, adjOE: 120.8, adjDE: 91, oeRank: 3, deRank: 1, ratedTeams: 365, week: null, current: false } }));
+        tab('stats');
+        expect(card().textContent).toBe('EfficiencyPreseason · points per 100 possessions');
+    });
+    test('no ratings, no card', async () => {
+        await render(payload({ torvik: null }));
+        tab('stats');
+        expect(card()).toBeUndefined();
+    });
 });
 
 // Phones never show a title tooltip, so a tap on the chip shows the same

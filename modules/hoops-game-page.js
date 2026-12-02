@@ -22,6 +22,8 @@ const { homeWinProb } = require('./hoops-win-prob');
 const stale = require('./hoops-stale-duplicates');
 const { outlets } = require('./hoops-media');
 const { latestNet } = require('./hoops-net');
+// The module, not a destructured function: tests stub latestTorvik on it.
+const hoopsRanks = require('./hoops-ranks');
 const shotCharts = require('./hoops-shots');
 // A namespace, so a test can stand in for the ESPN call.
 const gamecast = require('./hoops-gamecast');
@@ -184,12 +186,43 @@ async function build(gameId, { league = null, viewerId = null, now = Date.now() 
             byId.has(awayId) ? teamPage.build(awayId, { season: yr }) : null
         ]);
         const before = new Date(game.startDate);
-        const pHome = homeWinProb(homeTeam && homeTeam.preseason && homeTeam.preseason.barthag,
-            awayTeam && awayTeam.preseason && awayTeam.preseason.barthag, game.neutralSite);
+        // Today's barthags when BOTH sides have one, else both preseason —
+        // never one of each, which would weigh December against October.
+        //
+        // Once the game has tipped, not today's: the job pulls twice a day
+        // and a late tip can straddle a pull, so the "pregame" number would
+        // move mid-game — or, on a game finished but not yet marked final,
+        // rest on ratings that include its own result. A started game reads
+        // its week's snapshot, frozen before the week's first tip.
+        const started = live || (game.startDate && now >= new Date(game.startDate).getTime());
+        const weekly = started && Number.isFinite(Number(game.week))
+            ? await hoopsRanks.latestTorvik(yr, [homeId, awayId], { upToWeek: Number(game.week) }).catch(() => ({}))
+            : null;
+        const has = (r) => !!(r && r.barthag != null);
+        let ratingsAsOf = 'preseason';
+        let hB = homeTeam && homeTeam.preseason && homeTeam.preseason.barthag;
+        let aB = awayTeam && awayTeam.preseason && awayTeam.preseason.barthag;
+        if (weekly) {
+            if (has(weekly[String(homeId)]) && has(weekly[String(awayId)])) {
+                ratingsAsOf = 'week';
+                hB = weekly[String(homeId)].barthag;
+                aB = weekly[String(awayId)].barthag;
+            }
+        } else {
+            const cur = (t) => !!(t && t.torvik && t.torvik.current && has(t.torvik));
+            if (cur(homeTeam) && cur(awayTeam)) {
+                ratingsAsOf = 'today';
+                hB = homeTeam.torvik.barthag;
+                aB = awayTeam.torvik.barthag;
+            }
+        }
+        const pHome = homeWinProb(hB, aB, game.neutralSite);
         preview = {
             home: previewSide(homeTeam, before),
             away: previewSide(awayTeam, before),
             homeWinProb: pHome,
+            // Which ratings the win probability rests on, for its footnote.
+            ratingsAsOf,
             meetings: homeTeam ? homeTeam.games
                 .filter(g => g.final && g.opponent.id === awayId && g.id !== id)
                 .map(g => ({ id: g.id, startDate: g.startDate, startTimeTbd: g.startTimeTbd,

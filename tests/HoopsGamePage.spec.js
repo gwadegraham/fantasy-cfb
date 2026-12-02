@@ -858,17 +858,78 @@ describe('preview (a game still to play)', () => {
     // snapshot, not the preseason import.
     test("each side carries today's T-Rank through to the preview", async () => {
         await HoopsTorvikRank.create([
-            { season: SEASON, week: 6, teamId: 1, rank: 9, adjOE: 117, adjDE: 94 },
-            { season: SEASON, week: 6, teamId: 2, rank: 52, adjOE: 110, adjDE: 99 }
+            { season: SEASON, week: 6, teamId: 1, rank: 9, adjOE: 117, adjDE: 94, barthag: 0.70 },
+            { season: SEASON, week: 6, teamId: 2, rank: 52, adjOE: 110, adjDE: 99, barthag: 0.90 }
         ]);
         const p = await gamePage.build(500);
-        expect(p.preview.home.torvik).toEqual({ rank: 9, adjOE: 117, adjDE: 94, week: 6, current: true });
+        expect(p.preview.home.torvik).toMatchObject({ rank: 9, adjOE: 117, adjDE: 94, barthag: 0.70, week: 6, current: true });
         expect(p.preview.away.torvik).toMatchObject({ rank: 52, current: true });
+    });
+
+    // The win probability rests on TODAY's barthags once both sides have
+    // one: here the preseason favourite (0.96 vs 0.80) is today's underdog.
+    // Game 500 tips 18 Nov (week 3); these views are the day before it.
+    const BEFORE_TIP = Date.UTC(2026, 10, 17);
+    const wp = (h, a) => require('../modules/hoops-win-prob').homeWinProb(h, a, true);
+
+    test("win probability from today's barthags when both sides have one", async () => {
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 6, teamId: 1, rank: 9, barthag: 0.70 },
+            { season: SEASON, week: 6, teamId: 2, rank: 52, barthag: 0.90 }
+        ]);
+        const p = await gamePage.build(500, { now: BEFORE_TIP });
+        expect(p.preview.ratingsAsOf).toBe('today');
+        expect(p.preview.homeWinProb).toBeCloseTo(wp(0.70, 0.90), 6);
+    });
+
+    // A WHOLE week (both teams rated) with a barthag on one side only: the
+    // other side's gap must send both back to preseason.
+    test('one side without a current barthag: both sides fall back to preseason', async () => {
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 6, teamId: 1, rank: 9, barthag: 0.70 },
+            { season: SEASON, week: 6, teamId: 2, rank: 52 }
+        ]);
+        const p = await gamePage.build(500, { now: BEFORE_TIP });
+        expect(p.preview.home.torvik.current).toBe(true);
+        expect(p.preview.ratingsAsOf).toBe('preseason');
+        expect(p.preview.homeWinProb).toBeCloseTo(wp(0.96, 0.80), 6);
+    });
+
+    // Once tipped, the pregame number is the game's OWN week's snapshot
+    // (taken before that week's first game), never tonight's pull.
+    test("a game already under way reads its week's snapshot, not today's", async () => {
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 3, teamId: 1, rank: 9, barthag: 0.70 },
+            { season: SEASON, week: 3, teamId: 2, rank: 52, barthag: 0.90 },
+            { season: SEASON, week: 6, teamId: 1, rank: 1, barthag: 0.99 },
+            { season: SEASON, week: 6, teamId: 2, rank: 300, barthag: 0.10 }
+        ]);
+        const p = await gamePage.build(500, { now: Date.UTC(2026, 10, 18, 1) });
+        expect(p.preview.ratingsAsOf).toBe('week');
+        expect(p.preview.homeWinProb).toBeCloseTo(wp(0.70, 0.90), 6);
+    });
+
+    test("under way and the week's snapshot read fails: preseason, not a broken page", async () => {
+        jest.spyOn(require('../modules/hoops-ranks'), 'latestTorvik').mockRejectedValue(new Error('db down'));
+        const p = await gamePage.build(500, { now: Date.UTC(2026, 10, 18, 1) });
+        expect(p.preview.ratingsAsOf).toBe('preseason');
+        expect(p.preview.homeWinProb).toBeCloseTo(wp(0.96, 0.80), 6);
+    });
+
+    test('under way with no whole snapshot for its week: preseason', async () => {
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 6, teamId: 1, rank: 1, barthag: 0.99 },
+            { season: SEASON, week: 6, teamId: 2, rank: 300, barthag: 0.10 }
+        ]);
+        const p = await gamePage.build(500, { now: Date.UTC(2026, 10, 18, 1) });
+        expect(p.preview.ratingsAsOf).toBe('preseason');
+        expect(p.preview.homeWinProb).toBeCloseTo(wp(0.96, 0.80), 6);
     });
 
     test('win probability from both barthags, neutral floor', async () => {
         const p = await gamePage.build(500);
         expect(p.preview.homeWinProb).toBeCloseTo(require('../modules/hoops-win-prob').homeWinProb(0.96, 0.80, true), 6);
+        expect(p.preview.ratingsAsOf).toBe('preseason');
     });
 
     test('earlier meetings this season, from the home side\'s view', async () => {

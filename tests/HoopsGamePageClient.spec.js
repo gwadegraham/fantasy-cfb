@@ -395,6 +395,16 @@ test('the countdown: tonight, tomorrow, a date, TBD, and past tip-off', () => {
     expect(cd(at(now - 3600e3), now)).toBe('Awaiting the result');
 });
 
+// The footnote says which ratings, never whose.
+test("win probability footnote: today's or preseason ratings, no source name", async () => {
+    await render(upcoming({ ratingsAsOf: 'today' }));
+    expect(q('.hg-wp-foot').textContent).toBe('From today’s ratings, neutral floor.');
+    await render(upcoming({ ratingsAsOf: 'week' }));
+    expect(q('.hg-wp-foot').textContent).toBe('From this week’s ratings, neutral floor.');
+    await render(upcoming({ ratingsAsOf: 'preseason' }));
+    expect(q('.hg-wp-foot').textContent).toBe('From preseason ratings, neutral floor.');
+});
+
 test('win probability: away left, home right, in team colours', async () => {
     await render(upcoming());
     expect(q('.hg-wp-head').textContent).toBe('22% TexasDuke 78%');
