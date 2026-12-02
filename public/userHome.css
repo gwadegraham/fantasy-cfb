@@ -1044,3 +1044,6 @@ body.uh-drawer-open { overflow: hidden; }
 .cap-notice-mine span { display: block; margin-top: 0.2rem; color: var(--cc-muted); font-size: 0.82rem; }
 /* Short phones (iPhone SE, 667px): scroll inside the card rather than lose the buttons off-screen. */
 .recap-popup.cap-notice { max-height: calc(100dvh - 2em); overflow-y: auto; }
+/* Beats .cap-notice-mine span (the muted sub-line): the team is a row of its own, full size. */
+.cap-notice-mine .cap-notice-team { display: flex; align-items: center; gap: 0.45rem; margin-top: 0.3rem; color: var(--cc-text); font-size: 1rem; }
+.cap-notice-team img { width: 22px; height: 22px; object-fit: contain; flex-shrink: 0; }

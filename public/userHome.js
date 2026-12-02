@@ -1107,7 +1107,7 @@ function uhCaptainRuleNotice(openPicker, state, teamById) {
     const def = !st.locked && st.defaultTeamId != null ? (teamById || {})[st.defaultTeamId] : null;
     const picked = def && st.teamId != null ? (teamById || {})[st.teamId] : null;
     const defLine = def
-        ? `<div class="cap-notice-mine">Your default for <b>Week ${escapeHtml(String(st.week))}</b> right now: <b>${escapeHtml(def.school)}</b>`
+        ? `<div class="cap-notice-mine">Your default for <b>Week ${escapeHtml(String(st.week))}</b> right now: <span class="cap-notice-team"><img src="${ccLogo(def.logos)}" alt=""><b>${escapeHtml(def.school)}</b></span>`
             + (picked && picked !== def ? `<span>You’ve picked <b>${escapeHtml(picked.school)}</b>, which replaces it.</span>`
                 : picked ? `<span>You’ve picked it too.</span>` : '')
             + `</div>`
