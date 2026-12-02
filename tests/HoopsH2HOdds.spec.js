@@ -5,7 +5,7 @@
 // game against a side yet to play read 100% / 0%. These pin what replaced it:
 //   - mid-week, an unplayed game is priced by the basketball engine (log5 on
 //     barthag, home court 1.55, points from the real scoring engine on the
-//     CURRENT ranks), so the bar is calibrated, not 100/0
+//     CURRENT ranks), so the bar is a real probability, not 100/0
 //   - a finished week still shows its settled bar (from `winner`)
 //   - Captain multiplies the captained team's games in the odds
 //   - the opt-in bad-loss penalty reaches the odds (pointsIfLoss), including
@@ -95,6 +95,41 @@ describe('hoopsProjByWeek (pure)', () => {
         expect(out[3][1][2].winProb).toBeCloseTo(pace, 6);
         expect(out[5][1][3].winProb).toBeCloseTo(pace, 6);
         expect(out[3][1][2].pointsIfWin).toBe(0);    // over #200 at home: Q4
+    });
+
+    // In season: a final game's pre-game odds come from the snapshot its
+    // week was graded on; games still to play are rated on today's.
+    test('weekly + current: a final reads its week\'s snapshot, an unplayed game today\'s, both uncalibrated', () => {
+        const games = [final(1, 1, 1, 3, false), g(2, 3, 1, 3)];
+        const weekly = { 1: { 1: { barthag: 0.6 }, 3: { barthag: 0.5 } } };
+        const current = { 1: { barthag: 0.7 }, 2: { barthag: 0.9 }, 3: { barthag: 0.2 } };
+        const out = hoopsProjByWeek({ teams, games, draftedIds: [1], cardGames: [], ranks, cfg, weekly, current });
+        expect(out[1][1][1].winProb).toBeCloseTo(homeP(0.6, 0.5), 9);
+        expect(out[3][1][2].winProb).toBeCloseTo(homeP(0.7, 0.2), 9);
+    });
+
+    // A game that has tipped but is not final keeps its week's snapshot odds
+    // — a pull landing mid-game must not move them.
+    test("a game under way reads its week's snapshot, not today's", () => {
+        const tipped = g(2, 3, 1, 3, { startDate: new Date(Date.UTC(2026, 10, 21)) });
+        const weekly = { 3: { 1: { barthag: 0.6 }, 3: { barthag: 0.5 } } };
+        const current = { 1: { barthag: 0.7 }, 2: { barthag: 0.9 }, 3: { barthag: 0.2 } };
+        const args = { teams, games: [tipped], draftedIds: [1], cardGames: [], ranks, cfg, weekly, current };
+        expect(hoopsProjByWeek(Object.assign({ nowMs: Date.UTC(2026, 10, 21, 1) }, args))[3][1][2].winProb).toBeCloseTo(homeP(0.6, 0.5), 9);
+        // Before its tip it is today's.
+        expect(hoopsProjByWeek(Object.assign({ nowMs: Date.UTC(2026, 10, 20) }, args))[3][1][2].winProb).toBeCloseTo(homeP(0.7, 0.2), 9);
+        // Tipped, but its week's snapshot lacks a side: today's, not a guess.
+        expect(hoopsProjByWeek(Object.assign({}, args, { nowMs: Date.UTC(2026, 10, 21, 1), weekly: { 3: { 1: { barthag: 0.6 } } } }))[3][1][2].winProb)
+            .toBeCloseTo(homeP(0.7, 0.2), 9);
+    });
+
+    test('a final whose week has no snapshot (or lacks a side) keeps the preseason pre-game number', () => {
+        const games = [final(1, 1, 1, 3, false), g(2, 3, 1, 3), g(3, 5, 1, 3)];
+        const plain = hoopsProjByWeek({ teams, games, draftedIds: [1], cardGames: [], ranks, cfg });
+        const noWeek = hoopsProjByWeek({ teams, games, draftedIds: [1], cardGames: [], ranks, cfg, weekly: {}, current: { 1: { barthag: 0.7 } } });
+        const noSide = hoopsProjByWeek({ teams, games, draftedIds: [1], cardGames: [], ranks, cfg, weekly: { 1: { 1: { barthag: 0.6 } } } });
+        expect(noWeek[1][1][1].winProb).toBeCloseTo(plain[1][1][1].winProb, 12);
+        expect(noSide[1][1][1].winProb).toBeCloseTo(plain[1][1][1].winProb, 12);
     });
 
     test('a card game the engine skipped (non-D-I opponent) still gets an entry', () => {
@@ -265,6 +300,64 @@ describe('GET /standings/h2h on a basketball league', () => {
         // Bo hosted a nobody (0 either way).
         const pE = homeP(0.5, 0.9);
         expect(annP).toBe(Math.round((pE + (1 - pE) / 2) * 100));
+    });
+
+    // The route hands the engine the snapshot each finished week was graded
+    // on (ranks as preseason, so the quadrant is unchanged): Elite's barthag
+    // fell to 0.3 by week 1's snapshot, so Ann's retrospective
+    // odds hosting it are better than the preseason 0.9 gave.
+    test("a finished week's pre-game line reads that week's Torvik snapshot", async () => {
+        const HoopsTorvikRank = require('../models/hoopsTorvikRank');
+        await modes();
+        const ann = await manager('Ann', [1]);
+        await manager('Bo', [2]);
+        // Week 1's snapshot has Elite at 0.3; today's (week 2) at 0.99. The
+        // finished week must read ITS snapshot, not today's.
+        const snap = (week, elite) => [[1, 101], [2, 102], [ELITE, 5], [NOBODY, 340]]
+            .map(([id, rank]) => ({ season: SEASON, week, teamId: id, rank, barthag: id === ELITE ? elite : 0.5 }));
+        await HoopsTorvikRank.create([...snap(1, 0.3), ...snap(2, 0.99)]);
+        await HoopsGame.create([game(1, 1, ELITE), game(1, 2, NOBODY)]);
+        await scoreHoopsWeek(LEAGUE, { season: SEASON, week: 1 });
+        const { annP } = await annCard(ann._id, 1);
+        const p = homeP(0.5, 0.3);
+        expect(annP).toBe(Math.round((p + (1 - p) / 2) * 100));
+    });
+
+    // Once the season has tipped, a game still to play is rated on Torvik
+    // TODAY: Elite has fallen to 0.3 in the week-2 snapshot.
+    test("a game still to play reads today's snapshot once the season has tipped", async () => {
+        const HoopsTorvikRank = require('../models/hoopsTorvikRank');
+        await modes();
+        const ann = await manager('Ann', [1]);
+        await manager('Bo', [2]);
+        await HoopsTorvikRank.create([[1, 101], [2, 102], [ELITE, 5], [NOBODY, 340]]
+            .map(([id, rank]) => ({ season: SEASON, week: 2, teamId: id, rank, barthag: id === ELITE ? 0.3 : 0.5 })));
+        await HoopsGame.create([game(1, 1, NOBODY), game(1, 2, NOBODY), game(2, 1, ELITE, later), game(2, 2, NOBODY, later)]);
+        await scoreHoopsWeek(LEAGUE, { season: SEASON, week: 1 });
+        const { annP } = await annCard(ann._id, 2);
+        const p = homeP(0.5, 0.3);
+        expect(annP).toBe(Math.round((p + (1 - p) / 2) * 100));
+    });
+
+    test('each failed snapshot read falls back on its own, not a broken payload', async () => {
+        const HoopsTorvikRank = require('../models/hoopsTorvikRank');
+        await modes();
+        const ann = await manager('Ann', [1]);
+        await manager('Bo', [2]);
+        await HoopsTorvikRank.create([[1, 101], [2, 102], [ELITE, 5], [NOBODY, 340]].map(([id, rank]) => ({ season: SEASON, week: 1, teamId: id, rank, barthag: id === ELITE ? 0.3 : 0.5 })));
+        await HoopsGame.create([game(1, 1, ELITE), game(1, 2, NOBODY)]);
+        await scoreHoopsWeek(LEAGUE, { season: SEASON, week: 1 });
+        // Each read on its own: the weekly one failing alone still falls back.
+        const ranksMod = require('../modules/hoops-ranks');
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const pE = homeP(0.5, 0.9);
+        const spy = jest.spyOn(ranksMod, 'torvikFieldsForWeeks').mockRejectedValue(new Error('db down'));
+        expect((await annCard(ann._id, 1)).annP).toBe(Math.round((pE + (1 - pE) / 2) * 100));
+        expect(err.mock.calls.filter(c => /hoops Torvik weekly/.test(c[0]))).toHaveLength(1);
+        spy.mockRestore();
+        jest.spyOn(ranksMod, 'torvikInSeason').mockRejectedValue(new Error('db down'));
+        expect((await annCard(ann._id, 1)).annP).toBe(Math.round((homeP(0.5, 0.3) + (1 - homeP(0.5, 0.3)) / 2) * 100));
+        expect(err.mock.calls.filter(c => /hoops Torvik snapshot/.test(c[0]))).toHaveLength(1);
     });
 
     test('Captain doubles the captained team in the odds', async () => {

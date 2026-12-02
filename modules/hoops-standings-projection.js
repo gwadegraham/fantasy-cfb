@@ -12,8 +12,10 @@
 //                   basketball's game shape (homeTeamId/awayTeamId, `status`
 //                   rather than `completed`), not football's
 //                   projectTeamPoints. It filters to the games still to play
-//                   itself, and calibrates them to the preseason rate blended
-//                   with the record actually played (K = 30).
+//                   itself. Once the season has tipped they are rated on
+//                   Torvik today, uncalibrated; before that, on preseason
+//                   ratings calibrated to the preseason rate blended with
+//                   the record (K = 30). See the ratings seam below.
 //   the POSTSEASON  proj.postseason — the March estimate (conference title,
 //                   conference-tournament wins, NCAA ladder, upsets) — never
 //                   football's cfp + confChamp + bowl, which here would be
@@ -30,13 +32,19 @@
 //
 // ---- the ratings seam (PR 6) ----
 //
-// Ratings today are the PRESEASON inputs (Torvik barthag + projected record)
-// with the engine's own results blend on the remaining-wins target. PR 6
-// (mid-November) blends an in-season rating into the rating itself. It plugs
-// in at ONE place: `ratings` below — the team rows the engine reads barthag
-// and projected record from, and (optionally) `marchRanks`, the rank the
-// March estimate is priced at. Today the route passes the HoopsTeam rows and
-// no marchRanks (the preseason rank, attachMarch's default).
+// In season the engine rates games on Torvik as he stands TODAY: `current`,
+// the newest weekly snapshot once the season has tipped (hoops-ranks
+// torvikInSeason().byTeam), overrides
+// each team's preseason barthag, and switches off the preseason-rate
+// calibration (measured: see hoops-projection buildHoopsPoolContext). The
+// March estimate is priced on the same snapshot's rank and AdjOE − AdjDE,
+// through the preseason-basis drift: a December rank still has a season to
+// move, and the drift a preseason rank carries changes a #1's title odds by
+// about 3 points against none at all, and nothing below the top ten.
+//
+// With no snapshot yet (`current` absent) it is the preseason inputs, the
+// engine's own results blend, and the preseason rank, as before. A
+// `marchRanks` caller (the pre-Selection-Sunday rank) still wins.
 //
 // Pure: no database. The route owns the reads.
 
@@ -59,12 +67,32 @@ const initialsOf = (u) => (((u.firstName || '')[0] || '') + ((u.lastName || '')[
 // field      hoops-postseason-state ncaaField(): the NCAA field, or null.
 // ranks      { teamId: rank } — the CURRENT ranks points-if-win grade on.
 // cfg        the league's resolved scoring config.
+// current    optional { teamId: { rank, adjOE, adjDE, barthag } } — Torvik
+//            today (see the seam above).
 // marchRanks optional { teamId: rank } the March estimate prices at.
 // log        where anomalies and per-team failures are reported.
 // nowMs      "now", for dropping overdue unplayed listings.
-function buildHoopsProjections({ users, ratings, games, field, ranks, cfg, season, marchRanks, log = console, nowMs = Date.now() }) {
-    const ctx = attachMarch(buildHoopsPoolContext(ratings, { ranks, cfg }), ratings,
-        marchRanks ? { rankById: marchRanks } : {});
+// The March estimate's inputs from today's snapshot: each team's current
+// rank and AdjOE − AdjDE, else its preseason ones (a team the snapshot
+// lacks). {} with no snapshot — attachMarch's preseason default.
+function marchOnCurrent(ratings, current) {
+    if (!current) return {};
+    const num = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+    const net = (r) => (r && num(r.adjOE) !== null && num(r.adjDE) !== null ? num(r.adjOE) - num(r.adjDE) : null);
+    const rankById = {}, ratingById = {};
+    (ratings || []).forEach(t => {
+        const id = String(t.id), now = current[id], pre = t.preseason || {};
+        // Field by field: a snapshot row missing its efficiencies still
+        // gives its rank, and the preseason efficiencies fill in.
+        rankById[id] = now && num(now.rank) !== null ? num(now.rank) : pre.rank;
+        ratingById[id] = net(now) !== null ? net(now) : net(pre);
+    });
+    return { rankById, ratingById };
+}
+
+function buildHoopsProjections({ users, ratings, games, field, ranks, cfg, season, current, marchRanks, log = console, nowMs = Date.now() }) {
+    const ctx = attachMarch(buildHoopsPoolContext(ratings, { ranks, cfg, current }), ratings,
+        marchRanks ? { rankById: marchRanks } : marchOnCurrent(ratings, current));
     const teamById = {};
     (ratings || []).forEach(t => { teamById[String(t.id)] = t; });
 
@@ -153,4 +181,4 @@ function hasForecast(managers) {
     return (managers || []).some(m => m.remainingCount > 0 || m.postRemaining > 1e-9);
 }
 
-module.exports = { buildHoopsProjections, hasForecast };
+module.exports = { buildHoopsProjections, hasForecast, marchOnCurrent };

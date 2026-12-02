@@ -293,3 +293,35 @@ describe('isConfTournamentGame', () => {
         expect(P.isConfTournamentGame(game(1, 1, 2, { gameNotes: 'Maui Invitational - Championship' }))).toBe(false);
     });
 });
+
+// In season the engine rates games on Torvik TODAY and drops the preseason
+// calibration (measured in buildHoopsPoolContext's header).
+describe('current ratings (the weekly snapshot)', () => {
+    const cfg = resolveConfig('x', { model: 'hoops' });
+    const teams = [
+        { id: 1, preseason: { barthag: 0.6, projectedRecord: '25-5' } },
+        { id: 2, preseason: { barthag: 0.5, projectedRecord: '15-15' } },
+        { id: 3, preseason: { barthag: 0.4 } }
+    ];
+    const gm = (id, week, home, away, o = {}) => Object.assign({ id, week, seasonType: 'regular', status: 'scheduled',
+        homeTeamId: home, awayTeamId: away, neutralSite: true, conferenceGame: false }, o);
+
+    test('current overrides barthag; a team the snapshot lacks keeps its preseason one', () => {
+        const ctx = P.buildHoopsPoolContext(teams, { cfg, current: { 1: { barthag: 0.9 }, 2: { barthag: null } } });
+        expect(ctx.barthagById).toEqual({ 1: 0.9, 2: 0.5, 3: 0.4 });
+        expect(ctx.current).toBe(true);
+        expect(P.buildHoopsPoolContext(teams, { cfg }).current).toBe(false);
+    });
+
+    test('projectRemaining on current ratings: raw log5, no pull toward the preseason record', () => {
+        const games = [gm(1, 1, 1, 2, { status: 'final', homePoints: 60, awayPoints: 70 }), gm(2, 2, 1, 2), gm(3, 3, 1, 3)];
+        const now = P.buildHoopsPoolContext(teams, { cfg, current: { 1: { barthag: 0.6 }, 2: { barthag: 0.5 }, 3: { barthag: 0.4 } } });
+        const out = P.projectRemaining(teams[0], games, now, { perGame: true });
+        expect(out.perGame.map(pg => pg.winProb)).toEqual([P.teamWinProb(0.6, 0.5, 'neutral'), P.teamWinProb(0.6, 0.4, 'neutral')]);
+        // The same ratings WITHOUT the snapshot flag are calibrated to the
+        // 25-5 record (blended with the 0-1 start), and come out different.
+        const pre = P.buildHoopsPoolContext(teams, { cfg });
+        const calibrated = P.projectRemaining(teams[0], games, pre, { perGame: true }).perGame.map(pg => pg.winProb);
+        expect(calibrated[0]).not.toBeCloseTo(P.teamWinProb(0.6, 0.5, 'neutral'), 3);
+    });
+});

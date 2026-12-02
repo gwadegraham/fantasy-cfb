@@ -15,7 +15,7 @@
 const express = require('express');
 const request = require('supertest');
 const { useMongo } = require('./helpers/mongo');
-const { buildHoopsProjections, hasForecast } = require('../modules/hoops-standings-projection');
+const { buildHoopsProjections, hasForecast, marchOnCurrent } = require('../modules/hoops-standings-projection');
 const { projectRemaining, buildHoopsPoolContext } = require('../modules/hoops-projection');
 const { attachMarch } = require('../modules/hoops-march');
 const SP = require('../modules/standings-projection');
@@ -140,6 +140,56 @@ describe('buildHoopsProjections (pure)', () => {
         expect(out.map(m => m.userId)).toEqual(['b']);
         expect(out[0].projectedFinal).toBe(0);
         expect(hasForecast(out)).toBe(false);
+    });
+});
+
+// In season: Torvik TODAY rates the games and prices March.
+describe('buildHoopsProjections on current ratings (pure)', () => {
+    // Today the preseason #60 is the best team in the country.
+    const current = {
+        1: { rank: 40, barthag: 0.80, adjOE: 114, adjDE: 100 },
+        2: { rank: 1, barthag: 0.98, adjOE: 126, adjDE: 88 },
+        3: { rank: 20, barthag: 0.88, adjOE: 118, adjDE: 96 },
+        4: { rank: 200, barthag: 0.35, adjOE: 100, adjDE: 108 }
+    };
+    const run = (o = {}) => buildHoopsProjections(Object.assign({ users: [mgr('a', [1]), mgr('b', [2])], ratings, games: schedule(),
+        field: null, ranks, cfg, season: SEASON, log: silent }, o));
+
+    test('the remaining games are rated on today\'s barthag, uncalibrated', () => {
+        const [, b] = run({ current });
+        const ctx = buildHoopsPoolContext(ratings, { ranks, cfg, current });
+        const p = projectRemaining(ratings[1], schedule().filter(x => x.homeTeamId === 2), ctx, { perGame: true });
+        expect(b.byWeek[3][0].games[0].winProb).toBeCloseTo(p.perGame[0].winProb, 9);
+        const { teamWinProb } = require('../modules/hoops-projection');
+        // Week 3: Mid hosts Low (0.35 today).
+        expect(p.perGame[0].winProb).toBeCloseTo(teamWinProb(0.98, 0.35, 'home'), 9);
+    });
+
+    test('today\'s numbers move the forecast: the new #1 projects ahead of the old #1', () => {
+        const before = run();
+        const after = run({ current });
+        const reg = (out, id) => out.find(m => m.userId === id).projectedFinal;
+        expect(reg(before, 'a')).toBeGreaterThan(reg(before, 'b'));
+        expect(reg(after, 'b')).toBeGreaterThan(reg(after, 'a'));
+    });
+
+    test('marchOnCurrent: today\'s rank and AdjOE − AdjDE, preseason for a team the snapshot lacks, {} with none', () => {
+        expect(marchOnCurrent(ratings, { 2: current[2] })).toEqual({
+            rankById: { 1: 1, 2: 1, 3: 20, 4: 200 },
+            ratingById: { 1: 35, 2: 38, 3: 22, 4: -8 }
+        });
+        expect(marchOnCurrent(ratings, undefined)).toEqual({});
+        expect(marchOnCurrent([{ id: 9 }], { 9: { rank: 5 } })).toEqual({ rankById: { 9: 5 }, ratingById: { 9: null } });
+        // Field by field: a snapshot row with a rank but no efficiencies
+        // keeps today's rank and takes the preseason efficiencies.
+        expect(marchOnCurrent([ratings[0]], { 1: { rank: '7', adjOE: null, adjDE: 95 } }))
+            .toEqual({ rankById: { 1: 7 }, ratingById: { 1: 35 } });
+    });
+
+    test('an explicit marchRanks still wins over the snapshot', () => {
+        const [, b] = run({ current, marchRanks: { 1: 1, 2: 300, 3: 20, 4: 200 } });
+        const [, b2] = run({ current });
+        expect(b.postRemaining).toBeLessThan(b2.postRemaining);
     });
 });
 
@@ -399,6 +449,31 @@ describe('GET /standings/projections on a basketball league', () => {
         const p = projectRemaining(ratings[0], schedule().filter(x => x.homeTeamId === 1), ctx);
         // (Rounded in three steps, and the engagement terms to 0.1.)
         expect(Math.abs(t.projectedFinal - (30 + p.regular + p.postseason + t.expCaptain + t.expH2H))).toBeLessThan(1.6);
+    });
+
+    // The route reads Torvik today and hands it to the engine: with a
+    // snapshot that makes Mid the best team in the country, Mid's manager
+    // projects ahead despite Top's preseason #1.
+    test('the route projects on the newest Torvik snapshot; a failed read falls back to preseason', async () => {
+        const HoopsTorvikRank = require('../models/hoopsTorvikRank');
+        await manager('Top', [1], 0);
+        const mid = await manager('Mid', [2], 0);
+        const get = async () => (await request(app).get(`/standings/projections/${LEAGUE}/${SEASON}`)).body.managers;
+        expect((await get()).find(m => m.userId === String(mid._id)).projectedRank).toBe(2);
+        // A week-1 snapshot is pre-tip: the projection stays preseason.
+        await HoopsTorvikRank.create([1, 2, 3, 4].map(id => ({ season: SEASON, week: 1, teamId: id, rank: id === 2 ? 1 : 300, barthag: id === 2 ? 0.98 : 0.2, adjOE: 110, adjDE: 100 })));
+        expect((await get()).find(m => m.userId === String(mid._id)).projectedRank).toBe(2);
+        await HoopsTorvikRank.create([
+            { season: SEASON, week: 3, teamId: 1, rank: 40, barthag: 0.80, adjOE: 114, adjDE: 100 },
+            { season: SEASON, week: 3, teamId: 2, rank: 1, barthag: 0.98, adjOE: 126, adjDE: 88 },
+            { season: SEASON, week: 3, teamId: 3, rank: 20, barthag: 0.88, adjOE: 118, adjDE: 96 },
+            { season: SEASON, week: 3, teamId: 4, rank: 200, barthag: 0.35, adjOE: 100, adjDE: 108 }
+        ]);
+        expect((await get()).find(m => m.userId === String(mid._id)).projectedRank).toBe(1);
+        jest.spyOn(require('../modules/hoops-ranks'), 'torvikInSeason').mockRejectedValue(new Error('db down'));
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        expect((await get()).find(m => m.userId === String(mid._id)).projectedRank).toBe(2);
+        expect(err.mock.calls.some(c => /hoops Torvik snapshot/.test(c[0]))).toBe(true);
     });
 
     test('H2H is projected on the real round robin: whole-season numbering, pinned order', async () => {

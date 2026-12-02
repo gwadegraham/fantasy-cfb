@@ -268,30 +268,110 @@ async function torvikRanks(season, week, preCount, weeks) {
 // week's first tip, so taken before any of its games. A game already under
 // way reads that, not tonight's pull, which may include its own result.
 async function latestTorvik(season, teamIds, { upToWeek } = {}) {
-    const yr = Number(season);
     const ids = new Set((teamIds || []).map(Number).filter(Number.isFinite).map(String));
-    if (!Number.isFinite(yr) || !ids.size) return {};
-    const [preCount, weeks] = await Promise.all([
-        HoopsTeam.countDocuments({ season: yr, 'preseason.rank': { $type: 'number' } }),
-        torvikWeeks(yr, Number.isFinite(Number(upToWeek)) ? Number(upToWeek) : Number.MAX_SAFE_INTEGER)
-    ]);
-    const floor = preCount > 0 ? preCount * MIN_LIVE_COVERAGE : 1;
-    const whole = weeks.find(w => w.n >= floor);
-    if (!whole) return {};
-    const rows = await HoopsTorvikRank.find({ season: yr, week: whole._id },
-        { teamId: 1, rank: 1, adjOE: 1, adjDE: 1, barthag: 1, _id: 0 }).lean();
-    const oes = rows.map(r => r.adjOE).filter(Number.isFinite);
-    const des = rows.map(r => r.adjDE).filter(Number.isFinite);
+    if (!ids.size) return {};
+    const field = await torvikField(season, { upToWeek });
+    if (!field) return {};
+    const rows = Object.entries(field.byTeam);
+    const oes = rows.map(([, r]) => r.adjOE).filter(Number.isFinite);
+    const des = rows.map(([, r]) => r.adjDE).filter(Number.isFinite);
     const place = (values, v, higherIsBetter) => (Number.isFinite(v)
         ? values.filter(x => (higherIsBetter ? x > v : x < v)).length + 1 : null);
     const out = {};
-    for (const r of rows) {
-        if (!ids.has(String(r.teamId))) continue;
-        out[String(r.teamId)] = {
-            rank: r.rank, adjOE: r.adjOE ?? null, adjDE: r.adjDE ?? null, barthag: r.barthag ?? null,
+    for (const [id, r] of rows) {
+        if (!ids.has(id)) continue;
+        out[id] = {
+            rank: r.rank, adjOE: r.adjOE, adjDE: r.adjDE, barthag: r.barthag,
             oeRank: place(oes, r.adjOE, true), deRank: place(des, r.adjDE, false),
-            ratedTeams: oes.length, week: whole._id
+            ratedTeams: oes.length, week: field.week
         };
+    }
+    return out;
+}
+
+// The whole Torvik field from the newest WHOLE snapshot (at or before
+// `upToWeek` when given), as { week, byTeam: { teamId: { rank, adjOE, adjDE,
+// barthag } } }, or null when the season has none. What latestTorvik shows,
+// and (through torvikInSeason) what the projections rate games on.
+//
+// `weeks` is torvikWeeks()'s answer when the caller already has it.
+async function torvikField(season, { upToWeek, weeks } = {}) {
+    const yr = Number(season);
+    if (!Number.isFinite(yr)) return null;
+    const cap = Number.isFinite(Number(upToWeek)) ? Number(upToWeek) : Number.MAX_SAFE_INTEGER;
+    const [preCount, all] = await Promise.all([
+        HoopsTeam.countDocuments({ season: yr, 'preseason.rank': { $type: 'number' } }),
+        weeks || torvikWeeks(yr, cap)
+    ]);
+    const whole = wholeTorvikWeek(all.filter(w => w._id <= cap), preCount);
+    if (!whole) return null;
+    return { week: whole._id, byTeam: (await snapshotRows(yr, [whole._id]))[whole._id] };
+}
+
+// torvikField, but only once the season has TIPPED: null while the newest
+// snapshot is still week 1's.
+//
+// The job files every pull before the first tip under week 1, and from the
+// first tip on under week 2 or later (hoops-torvik-job targetWeek) — so
+// "newest snapshot is week 2+" is "the season is under way". Before that the
+// projections stay on the preseason import, calibrated: measured on 2026-27
+// week 1 (329 games, home side), pre-tip T-Rank uncalibrated scored log
+// loss 0.3774 against the calibrated preseason path's 0.3728 (paired
+// difference +0.0046 ± 0.0045) — worse, and the draft grade, which stays
+// preseason, would disagree with Projected Finish from draft day.
+async function torvikInSeason(season, opts) {
+    const field = await torvikField(season, opts);
+    return field && field.week >= 2 ? field : null;
+}
+
+// The Torvik field each week was GRADED on — that week's whole snapshot,
+// else the newest whole one before it — as { week: byTeam } for every week
+// in `wantWeeks`; a week no snapshot reaches is left out. Frozen before the
+// week's first tip, so it is a game's honest pre-game rating: the H2H
+// card's odds on a game already played or under way.
+//
+// `teamIds` limits the rows read to those teams: the H2H card needs only
+// the drafted teams and their opponents, not 365 rows a week. `weeks` is
+// torvikWeeks()'s answer when the caller already has it (it must reach the
+// newest wanted week). Three reads at most, however many weeks.
+async function torvikFieldsForWeeks(season, wantWeeks, { teamIds, weeks } = {}) {
+    const yr = Number(season);
+    const wanted = [...new Set((wantWeeks || []).map(Number).filter(Number.isFinite))];
+    if (!Number.isFinite(yr) || !wanted.length) return {};
+    const [preCount, all] = await Promise.all([
+        HoopsTeam.countDocuments({ season: yr, 'preseason.rank': { $type: 'number' } }),
+        weeks || torvikWeeks(yr, Math.max(...wanted))
+    ]);
+    const snapFor = {};
+    for (const wk of wanted) {
+        const whole = wholeTorvikWeek(all.filter(w => w._id <= wk), preCount);
+        if (whole) snapFor[wk] = whole._id;
+    }
+    const snaps = [...new Set(Object.values(snapFor))];
+    if (!snaps.length) return {};
+    const rowsBySnap = await snapshotRows(yr, snaps, teamIds);
+    const out = {};
+    for (const [wk, snap] of Object.entries(snapFor)) out[wk] = rowsBySnap[snap];
+    return out;
+}
+
+// The newest of `weeks` (newest first) that clears the coverage floor.
+function wholeTorvikWeek(weeks, preCount) {
+    const floor = preCount > 0 ? preCount * MIN_LIVE_COVERAGE : 1;
+    return weeks.find(w => w.n >= floor);
+}
+
+// Snapshot rows of `snapWeeks`, as { week: { teamId: ratings } }, in ONE
+// read; only `teamIds` when given.
+async function snapshotRows(yr, snapWeeks, teamIds) {
+    const filter = { season: yr, week: { $in: snapWeeks } };
+    if (teamIds) filter.teamId = { $in: [...new Set(teamIds.map(Number).filter(Number.isFinite))] };
+    const rows = await HoopsTorvikRank.find(filter,
+        { week: 1, teamId: 1, rank: 1, adjOE: 1, adjDE: 1, barthag: 1, _id: 0 }).lean();
+    const out = {};
+    for (const wk of snapWeeks) out[wk] = {};
+    for (const r of rows) {
+        out[r.week][String(r.teamId)] = { rank: r.rank, adjOE: r.adjOE ?? null, adjDE: r.adjDE ?? null, barthag: r.barthag ?? null };
     }
     return out;
 }
@@ -379,7 +459,7 @@ async function ranksFor(season, week) {
 
 module.exports = {
     ranksFor, blendRanks, blendWeight, preseasonRanks, liveRanks, netRanks, netWeeks, latestNetWeek, rankOf,
-    torvikRanks, torvikWeeks, latestTorvik,
+    torvikRanks, torvikWeeks, latestTorvik, torvikField, torvikInSeason, torvikFieldsForWeeks,
     _resetThinLog: () => thinLogged.clear(), MIN_LIVE_COVERAGE,
     FULLY_PRESEASON, FULLY_LIVE
 };
