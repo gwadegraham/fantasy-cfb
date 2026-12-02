@@ -387,7 +387,9 @@ router.get('/me/captain', async (req, res) => {
     if (viewing && sportForLeague(viewing) === 'basketball') {
         try {
             const season = Number(req.query.season) || seasonFor(viewing);
-            const out = await hoopsCaptain.captainState({ userId, league: viewing, season });
+            // ?week= picks between open weeks (two can be open at once).
+            const week = req.query.week != null ? Number(req.query.week) : null;
+            const out = await hoopsCaptain.captainState({ userId, league: viewing, season, week });
             return res.status(out.status).json(out.body);
         } catch (err) {
             return res.status(500).json({ message: err.message });

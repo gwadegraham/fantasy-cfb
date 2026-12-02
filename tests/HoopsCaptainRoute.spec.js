@@ -285,10 +285,36 @@ describe('the week being played, once the picker has moved on', () => {
         expect(out.body).toMatchObject({ week: 2, locked: false });
         expect(out.body.current).toEqual({ week: 1, teamId: null, autoTeamId: 1 });
 
+        // A week whose default has played but which was then changed to a
+        // team still to play is locked the same way once that team plays.
         await Franchise.updateOne({ accountId: account._id, league: HOOPS },
             { $set: { 'seasons.0.captains': [{ week: 1, teamId: 2 }] } });
-        const picked = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        const later = Date.parse('2026-11-06T01:00:00Z');
+        const picked = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: later });
+        expect(picked.body.week).toBe(2);
         expect(picked.body.current).toEqual({ week: 1, teamId: 2, autoTeamId: null });
+    });
+
+    test("a picked Captain that has not played keeps its week open, with the next week offered too", async () => {
+        await HoopsGame.deleteMany({});
+        await HoopsGame.create([
+            hg(1, 1, '2026-11-03T05:00:00.000Z', { startTimeTbd: true }),
+            hg(1, 2, '2026-11-06T00:30:00.000Z'),
+            hg(2, 1, '2026-11-10T00:30:00.000Z'),
+            // Week 3 is open as well, but only the next week to start is offered.
+            hg(3, 1, '2026-11-17T00:30:00.000Z')
+        ]);
+        await Franchise.updateOne({ accountId: account._id, league: HOOPS },
+            { $set: { 'seasons.0.captains': [{ week: 1, teamId: 2 }] } });
+        const now = Date.parse('2026-11-04T12:00:00Z');
+        const notOffered = await captainState({ userId: account._id, league: HOOPS, season: SEASON, week: 3, nowMs: now });
+        expect(notOffered.body.week).toBe(1);
+        const out = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        expect(out.body).toMatchObject({ week: 1, locked: false, started: true, teamId: 2, openWeeks: [1, 2], lockTeamIds: [2] });
+        expect(out.body.lockAt).toBe('2026-11-06T00:30:00.000Z');
+        expect(out.body.current).toBeUndefined();
+        const next = await captainState({ userId: account._id, league: HOOPS, season: SEASON, week: 2, nowMs: now });
+        expect(next.body).toMatchObject({ week: 2, locked: false, started: false, openWeeks: [1, 2] });
     });
 
     test('after the last week locks, that week is shown locked', async () => {
@@ -338,5 +364,94 @@ describe('Captain Override (admin) is scoped to one league', () => {
         expect(res.status).toBe(200);
         const football = await Franchise.findOne({ accountId: account._id, league: FOOTBALL }).lean();
         expect(football.seasons.find(s => s.season === 2026).captains.map(c => c.teamId)).toEqual([7]);
+    });
+});
+
+// The per-team lock (Dec 2026): a Captain can change until the Captain's own
+// team tips off, and only to a team that has not tipped off. The case that
+// asked for it: team 1 (McNeese) plays Monday, the default (team 2, Florida)
+// Tuesday, and team 3 (Vanderbilt) Wednesday. Under the first-tip lock the
+// Monday game locked Florida in; now the manager can still take Vanderbilt.
+describe('the per-team Captain lock', () => {
+    const { captainState, captainWrite } = require('../modules/hoops-captain');
+    const MON = '2026-11-03T00:30:00.000Z';
+    const TUE = '2026-11-04T01:30:00.000Z';
+    const WED = '2026-11-05T00:15:00.000Z';
+    const at = (iso) => Date.parse(iso);
+    const write = (teamId, nowMs, week = 1) => captainWrite({ userId: account._id, league: HOOPS, season: SEASON, week, teamId, nowMs });
+    const captains = async () => (await Franchise.findOne({ accountId: account._id, league: HOOPS }).lean())
+        .seasons[0].captains.map(c => [c.week, c.teamId, !!c.auto]);
+
+    beforeEach(async () => {
+        await HoopsGame.deleteMany({});
+        await HoopsTeam.create({ id: 3, season: SEASON, school: 'Hoops Three' });
+        await Franchise.updateOne({ accountId: account._id, league: HOOPS },
+            { $push: { 'seasons.0.teamRefs': { id: 3, sport: 'basketball' } },
+              $set: { 'seasons.0.captains': [{ week: 1, teamId: 2, auto: true }] } });
+        await HoopsGame.create([hg(1, 1, MON), hg(1, 2, TUE), hg(1, 3, WED), hg(2, 1, '2026-11-10T00:30:00.000Z')]);
+    });
+
+    test('after the first tip, the default can be swapped for a team yet to play', async () => {
+        const now = at('2026-11-03T12:00:00Z');   // Monday's game played; Tue and Wed to come
+        const before = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        expect(before.body).toMatchObject({ week: 1, locked: false, started: true, teamId: null, autoTeamId: 2, lockAt: TUE, lockTeamIds: [2] });
+        expect(before.body.slate.map(s => [s.teamId, s.played])).toEqual([[1, true], [2, false], [3, false]]);
+
+        const res = await write(3, now);
+        expect(res.status).toBe(200);
+        expect(await captains()).toEqual([[1, 3, false]]);
+        // The lock now follows the new Captain.
+        const after = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        expect(after.body).toMatchObject({ teamId: 3, lockAt: WED, lockTeamIds: [3], locked: false });
+        // The default is still reported beside a pick, for the rule notice.
+        // (The frozen entry went with the pick, so it is the default as it
+        // stands: the first team, with no history.)
+        expect(after.body).toMatchObject({ autoTeamId: null, defaultTeamId: 1 });
+    });
+
+    test('never to a team that has already played', async () => {
+        const res = await write(1, at('2026-11-03T12:00:00Z'));
+        expect(res.status).toBe(409);
+        expect(res.body.message).toMatch(/Hoops One has already tipped off/);
+        expect(res.audit.action).toBe('captain.locked');
+        expect(await captains()).toEqual([[1, 2, true]]);
+    });
+
+    test('once the Captain itself has tipped off, the week is locked', async () => {
+        const now = at('2026-11-04T02:00:00Z');   // Tuesday's game under way; Wednesday's still to come
+        expect((await write(3, now)).status).toBe(409);
+        const state = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        expect(state.body.week).toBe(2);
+        expect(state.body.current).toEqual({ week: 1, teamId: null, autoTeamId: 2 });
+    });
+
+    test('a Captain can be cleared before the first tip, not after', async () => {
+        await Franchise.updateOne({ accountId: account._id, league: HOOPS }, { $set: { 'seasons.0.captains': [{ week: 1, teamId: 3 }] } });
+        const late = await write(null, at('2026-11-03T12:00:00Z'));
+        expect(late.status).toBe(409);
+        expect(late.body.message).toMatch(/changed but not cleared/);
+        expect((await write(null, at('2026-11-02T12:00:00Z'))).status).toBe(200);
+    });
+
+    test('a team whose game is final cannot be taken, even if its stored date is later', async () => {
+        await HoopsGame.updateOne({ homeTeamId: 3 }, { $set: { status: 'final', homePoints: 80, awayPoints: 60 } });
+        const now = at('2026-11-03T12:00:00Z');
+        expect((await write(3, now)).status).toBe(409);
+        const st = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: now });
+        expect(st.body.slate.find(s => s.teamId === 3).played).toBe(true);
+    });
+
+    test('a Captain with no game this week locks at the first tip, and names that team', async () => {
+        await HoopsTeam.create({ id: 4, season: SEASON, school: 'Hoops Four' });
+        await Franchise.updateOne({ accountId: account._id, league: HOOPS },
+            { $push: { 'seasons.0.teamRefs': { id: 4, sport: 'basketball' } }, $set: { 'seasons.0.captains': [{ week: 1, teamId: 4 }] } });
+        const st = await captainState({ userId: account._id, league: HOOPS, season: SEASON, nowMs: at('2026-11-02T12:00:00Z') });
+        expect(st.body).toMatchObject({ lockAt: MON, lockTeamIds: [1] });
+        expect((await write(4, at('2026-11-03T12:00:00Z'))).status).toBe(409);
+    });
+
+    test('the commissioner override still ignores the lock', async () => {
+        const res = await captainWrite({ userId: account._id, league: HOOPS, season: SEASON, week: 1, teamId: 1, via: 'admin', nowMs: at('2026-11-06T00:00:00Z') });
+        expect(res.status).toBe(200);
     });
 });

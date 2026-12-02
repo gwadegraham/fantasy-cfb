@@ -648,6 +648,14 @@
 .captain-team.is-captain { border-color: var(--cc-interactive); background: rgba(142, 140, 240, 0.14); font-weight: 700; }
 /* Locked week: cells are read-only (no pointer, no hover lift). */
 .captain-team.is-locked { cursor: default; opacity: 0.6; }
+/* Basketball's per-team lock: a team that has already played this week can't be taken as Captain. */
+.captain-team.is-played { cursor: not-allowed; opacity: 0.45; position: relative; }
+.captain-team.is-played:hover { border-color: var(--cc-border); background: var(--cc-bg); }
+.cap-played { position: absolute; top: 0.35rem; right: 0.45rem; font-size: 0.55rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cc-muted); }
+/* Two open weeks (this week's Captain still to play, next week not started). */
+.cap-weeks { display: flex; gap: 0.4rem; margin: 0 0 0.6rem; }
+.cap-week { font: inherit; font-size: 0.8rem; font-weight: 700; color: var(--cc-text); background: var(--cc-bg); border: 1px solid var(--cc-border); border-radius: 999px; padding: 0.3rem 0.8rem; min-height: 32px; cursor: pointer; }
+.cap-week.is-on { border-color: var(--cc-interactive); background: rgba(142, 140, 240, 0.14); }
 .captain-team.is-locked.is-captain { opacity: 1; }
 .captain-team.is-locked:hover { border-color: var(--cc-border); background: var(--cc-bg); }
 .captain-team.is-locked.is-captain:hover { border-color: var(--cc-interactive); background: rgba(142, 140, 240, 0.14); }
@@ -1021,3 +1029,29 @@ body.uh-drawer-open { overflow: hidden; }
 .uh-hg-w { color: var(--cc-success); }
 .uh-hg-l { color: var(--cc-danger-text); }
 .uh-hg-live { color: var(--cc-accent); font-size: 12px; }
+
+/* One-time notice: basketball's per-team Captain lock (userHome.js uhCaptainRuleNotice). Shell is the recap popup's. */
+.cap-notice-kicker { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cc-accent); margin: 0 2rem 0.35rem 0; }
+.cap-notice-title { font-size: 1.25rem; font-weight: 800; line-height: 1.25; color: var(--cc-text); margin: 0 0 0.8rem; }
+.cap-notice-title em { font-style: italic; }
+.cap-notice-list { margin: 0 0 1.1rem; padding-left: 1.1rem; color: var(--cc-muted-bright); font-size: 0.92rem; line-height: 1.5; }
+.cap-notice-list li { margin-bottom: 0.45rem; }
+.cap-notice-list b { color: var(--cc-text); }
+.cap-notice-actions { display: flex; gap: 0.6rem; }
+.cap-notice-btn { flex: 1; min-height: 44px; font: inherit; font-weight: 700; font-size: 0.95rem; border-radius: 10px; border: 1px solid var(--cc-border); background: transparent; color: var(--cc-text); cursor: pointer; }
+.cap-notice-btn.is-primary { background: var(--cc-interactive); border-color: var(--cc-interactive); color: #0F1222; }
+.cap-notice-mine { margin: 0 0 1.1rem; padding: 0.65rem 0.8rem; border: 1px solid var(--cc-border); border-radius: 10px; background: rgba(142, 140, 240, 0.10); color: var(--cc-text); font-size: 0.92rem; line-height: 1.45; }
+.cap-notice-mine span { display: block; margin-top: 0.2rem; color: var(--cc-muted); font-size: 0.82rem; }
+/* Short phones (iPhone SE, 667px): scroll inside the card rather than lose the buttons off-screen. */
+.recap-popup.cap-notice { max-height: calc(100dvh - 2em); overflow-y: auto; }
+/* Beats .cap-notice-mine span (the muted sub-line): the team is a row of its own, full size. */
+.cap-notice-mine .cap-notice-team { display: flex; align-items: center; gap: 0.45rem; margin-top: 0.3rem; color: var(--cc-text); font-size: 1rem; }
+.cap-notice-team img { width: 22px; height: 22px; object-fit: contain; flex-shrink: 0; }
+/* Basketball Captain picker header: one card for this week's Captain and its lock. */
+.cap-status { display: flex; align-items: center; gap: 0.75rem; border: 1px solid var(--cc-border); border-radius: 12px; padding: 0.75rem; background: rgba(142, 140, 240, 0.08); margin: 0.2rem 0 0.6rem; }
+.cap-status img { width: 36px; height: 36px; object-fit: contain; flex-shrink: 0; }
+.cap-status-txt { min-width: 0; }
+.cap-status-k { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cc-muted); }
+.cap-status-nm { font-weight: 700; font-size: 1rem; color: var(--cc-text); }
+.cap-status-sub { font-size: 0.78rem; color: var(--cc-muted); }
+.cap-lock.cap-prev { margin-bottom: 0.5em; }

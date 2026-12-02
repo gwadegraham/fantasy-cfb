@@ -2,17 +2,18 @@
 // a pick may be written. The routes (GET/PATCH /users/me/captain) branch here
 // on a basketball league and keep their own auth, audit and response code.
 //
-// Football's lock rule, basketball's games: a pick locks when the manager's
-// FIRST team of the week tips off (modules/captain.js captainLockMs), read
-// from `hoopsgames` — never `games`, whose ids collide with basketball's for
-// 130 teams. The TBD tip-off rule and the choice of focus week are explained
-// in modules/hoops-modes.js.
+// The lock is PER TEAM (Dec 2026): a week's Captain can change until the
+// Captain's own team tips off, and only to a team that has not tipped off
+// either — modules/hoops-modes.js teamLockMs / weekLockMs, where the rule is
+// explained. Football keeps its first-kickoff lock. Games are read from
+// `hoopsgames` — never `games`, whose ids collide with basketball's for 130
+// teams. The TBD tip-off rule is explained in modules/hoops-modes.js.
 
 const franchiseRepo = require('./franchise-repo');
 const HoopsTeam = require('../models/hoopsTeam');
 const { entryFor } = require('./roster-teams');
-const { captainLockMs, autoCaptainTeamId } = require('./captain');
-const { seasonModeWeeks, captainGames, captainFocus, lockedWeek } = require('./hoops-modes');
+const { captainLockMs, captainWeekWindow, autoCaptainTeamId } = require('./captain');
+const { seasonModeWeeks, captainGames, byWeek, teamLockMs, weekLockMs, playingUntilMs } = require('./hoops-modes');
 const hoopsAp = require('./hoops-ap');
 
 const Franchise = require('../models/franchise');
@@ -38,9 +39,9 @@ const isFinalGame = (g) => scoringPass().isFinal({ status: g.status, homePoints:
 // `auto: true`, at the earlier of: the lock reminder that names it
 // (modules/push-notify.js), or the lock itself (freezeLockedWeeks, swept by
 // the 30-minute captain-reminder job, for managers with no push device).
-// Scoring then reads it like any pick (captainForWeek). A manual pick before
-// the lock replaces it — PATCH drops the week's entry, auto or not — and
-// after the lock nothing does.
+// Scoring then reads it like any pick (captainForWeek). A manual pick
+// replaces it — PATCH drops the week's entry, auto or not — until the
+// default team itself tips off (the per-team lock); after that nothing does.
 
 // The pick for a week split into what the manager chose and the frozen
 // default, so the picker can show a default as a default.
@@ -58,6 +59,30 @@ function pickParts(captains, week) {
 function autoNow(entry, teamIds, week) {
     const prior = ((entry && entry.weeklyScore) || []).filter(w => Number(w.week) < Number(week));
     return autoCaptainTeamId(teamIds.map(id => ({ id })), prior);
+}
+
+// The team a week's Captain lock follows: the manager's pick, else the
+// frozen default, else the default as it stands now.
+function effectiveCaptain(entry, teamIds, week) {
+    const parts = pickParts(entry && entry.captains, week);
+    if (parts.picked != null) return parts.picked;
+    if (parts.frozenAuto != null) return parts.frozenAuto;
+    return autoNow(entry, teamIds, week);
+}
+
+// Every mode week the manager plays, in order, with its Captain lock:
+// { week, first, last, captainId, lockAt, open }. `first` is the manager's
+// first tip (the default freezes by then); `lockAt` is the Captain's own
+// tip (weekLockMs); `open` = the Captain can still change.
+function weekStates(games, entry, teamIds, nowMs) {
+    const weeks = byWeek(games);
+    return Object.keys(weeks).map(Number).sort((a, b) => a - b).map(w => {
+        const win = captainWeekWindow(weeks[w], teamIds);
+        if (!win) return null;
+        const captainId = effectiveCaptain(entry, teamIds, w);
+        const lockAt = weekLockMs(weeks[w], teamIds, captainId);
+        return { week: w, first: win.first, last: win.last, captainId, lockAt, open: nowMs < lockAt };
+    }).filter(Boolean);
 }
 
 // Persist the default for one week — ONLY if the week has no entry at all.
@@ -123,7 +148,12 @@ async function teamNames(season, ids) {
 
 // The picker's state for the manager's basketball franchise in `league`.
 // Returns { status, body } — the route sends it as is.
-async function captainState({ userId, league, season, nowMs = Date.now() }) {
+//
+// Two weeks can be open at once: this week, while its Captain has yet to
+// play, and next week, which has not started. The picker shows the earliest
+// open week unless `week` asks for another open one, and lists them all in
+// `openWeeks` so the manager can switch.
+async function captainState({ userId, league, season, week = null, nowMs = Date.now() }) {
     const none = { season, sport: 'basketball', week: null, lockAt: null, teamId: null, locked: true };
     const user = await franchiseRepo.byAccountId(userId, { league });
     if (!user) return { status: 404, body: { message: 'User not found.' } };
@@ -133,8 +163,15 @@ async function captainState({ userId, league, season, nowMs = Date.now() }) {
 
     const weeks = await seasonModeWeeks(season);
     const games = await captainGames(season, teamIds, weeks);
-    const focus = captainFocus(games, teamIds, nowMs);
-    const current = lockedWeek(games, teamIds, nowMs);
+    const states = weekStates(games, entry, teamIds, nowMs);
+    // The weeks on offer: any under way whose Captain has yet to play, and
+    // the next week to start. Weeks after that are open too, but offering
+    // the whole rest of the season would bury the one that matters.
+    const nextUp = states.find(s => nowMs < s.first);
+    const open = states.filter(s => s.open && (nowMs >= s.first || s === nextUp));
+    // The latest week that has locked and is still being played.
+    const current = states.filter(s => !s.open && nowMs < playingUntilMs(s.last)).pop() || null;
+    const focus = open.find(s => s.week === Number(week)) || open[0] || null;
     // Nothing left to pick: show the week being played, locked, the way
     // football's tile does.
     const target = focus || current;
@@ -172,6 +209,10 @@ async function captainState({ userId, league, season, nowMs = Date.now() }) {
     };
     const slate = teamIds.map(tid => ({
         teamId: tid,
+        // When this team stops being pickable as Captain this week, and
+        // whether it already has. null = no game this week.
+        lockAt: (() => { const t = teamLockMs(weekGames, tid); return t != null ? new Date(t).toISOString() : null; })(),
+        played: (() => { const t = teamLockMs(weekGames, tid); return t != null && nowMs >= t; })(),
         games: weekGames
             .filter(g => Number(g.homeId) === tid || Number(g.awayId) === tid)
             .map(g => {
@@ -209,27 +250,36 @@ async function captainState({ userId, league, season, nowMs = Date.now() }) {
                 };
             })
     }));
-    // Which teams close the pick — named by the server, because a TBD tip
-    // has no kickoff for the client to match the lock against.
-    const lockTeamIds = teamIds.filter(tid => weekGames.some(g =>
-        (Number(g.homeId) === tid || Number(g.awayId) === tid) && Date.parse(g.startDate) === target.first));
+    // Which team closes the pick — the Captain, when it plays this week —
+    // named by the server, because a TBD tip has no kickoff for the client
+    // to match the lock against.
+    const lockTeamIds = teamLockMs(weekGames, target.captainId) != null
+        ? [target.captainId]
+        : teamIds.filter(tid => teamLockMs(weekGames, tid) === target.first);
 
     const parts = pickParts(entry.captains, target.week);
     const pick = parts.picked;
     const body = {
         season, sport: 'basketball',
         week: target.week,
-        lockAt: new Date(target.first).toISOString(),
+        lockAt: new Date(target.lockAt).toISOString(),
         teamId: pick,
-        locked: nowMs >= target.first,
+        locked: !target.open,
+        // The manager's first tip has passed: the default is set, so the
+        // Captain can be changed (to a team yet to play) but not cleared.
+        started: nowMs >= target.first,
+        openWeeks: open.map(s => s.week),
         slate, lockTeamIds,
         // The default that will be doubled if nothing is picked: frozen if
         // it has been (reminder sent, or locked), else as it stands now.
-        autoTeamId: pick == null ? (parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)) : null
+        autoTeamId: pick == null ? (parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)) : null,
+        // The default whether or not a pick overrides it, for the rule
+        // notice (public/userHome.js uhCaptainRuleNotice).
+        defaultTeamId: parts.frozenAuto != null ? parts.frozenAuto : autoNow(entry, teamIds, target.week)
     };
     // The week already being played, when the picker has moved on to the
     // next one: what is riding on it, pick or default.
-    if (focus && current) {
+    if (focus && current && current.week < focus.week) {
         const cur = pickParts(entry.captains, current.week);
         body.current = {
             week: current.week,
@@ -278,14 +328,32 @@ async function captainWrite({ userId, league, season, week, teamId, via = 'self'
     const auditBase = { user, season: auditSeason, seasonYear: season, week, teamId, prevTeamId, via: admin ? 'admin' : 'self' };
 
     if (!admin) {
+        // The per-team lock (modules/hoops-modes.js weekLockMs): the current
+        // Captain must not have tipped off, nor the team it changes to.
         const weekGames = await captainGames(season, teamIds, [week]);
-        const lockMs = captainLockMs(weekGames, teamIds);
-        if (lockMs != null && nowMs >= lockMs) {
-            return {
-                status: 409,
-                body: { message: "That week's captain is locked — your first team has tipped off." },
-                audit: Object.assign({ action: 'captain.locked', note: `locked at ${new Date(lockMs).toISOString()}` }, auditBase)
-            };
+        const win = captainWeekWindow(weekGames, teamIds);
+        const refuse = (message, lockMs) => ({
+            status: 409,
+            body: { message },
+            audit: Object.assign({ action: 'captain.locked', note: `locked at ${new Date(lockMs).toISOString()}` }, auditBase)
+        });
+        if (win) {
+            const lockMs = weekLockMs(weekGames, teamIds, effectiveCaptain(entry, teamIds, week));
+            if (nowMs >= lockMs) return refuse("That week's captain is locked — your Captain has tipped off.", lockMs);
+            if (teamId == null) {
+                // Clearing after the first tip would hand the week to a
+                // default that may have played already.
+                if (nowMs >= win.first) return refuse('Your first team has tipped off, so your Captain can be changed but not cleared.', win.first);
+            } else {
+                // A team with no game this week: pickable only until the
+                // first tip, like a Captain with no game (weekLockMs).
+                const own = teamLockMs(weekGames, teamId);
+                const teamLock = own != null ? own : win.first;
+                if (nowMs >= teamLock) {
+                    const school = (names[teamId] && names[teamId].school) || 'That team';
+                    return refuse(`${school} has already tipped off this week — pick a team that hasn't played yet.`, teamLock);
+                }
+            }
         }
     }
     // No backstop like football's "no kickoff time but a game is already
@@ -316,4 +384,4 @@ async function captainWrite({ userId, league, season, week, teamId, via = 'self'
     };
 }
 
-module.exports = { captainState, captainWrite, freezeAutoCaptain, freezeLockedWeeks, pickParts, autoNow, RANK_SHOWN };
+module.exports = { captainState, captainWrite, freezeAutoCaptain, freezeLockedWeeks, pickParts, autoNow, effectiveCaptain, weekStates, RANK_SHOWN };
