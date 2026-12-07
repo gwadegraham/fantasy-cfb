@@ -41,6 +41,7 @@ const { isDue, alreadySent, buildCaptainReminderPayload, leadMsFor } = require('
 const pushDelivery = require('./push-delivery');
 const { alreadyNoticed, latestRecap, buildRecapNoticePayload } = require('./recap-notice');
 const { isRecapSeason } = require('./weekly-recap');
+const CfpBracket = require('../models/cfpBracket');
 const { internalFetch } = require('./internal-api');
 
 // ---- config ----------------------------------------------------------------
@@ -1051,11 +1052,26 @@ async function notifyRecapReady(nowMs) {
             fields: ['firstName', 'league', 'pushSubscriptions', 'pushPrefs', 'recapNotices'] });
         if (!users.length) return { sent: 0, due: 0 };
 
+        // Football's weekly recaps end with the Regular Season Recap, which
+        // opens once the season's CFP bracket is stored (modules/season-recap.js).
+        // From then on the weekly push is quiet for that season — the
+        // conference championship week and the bowls included.
+        const seasonRecapOut = {};
+        const footballDone = async (season) => {
+            if (!(season in seasonRecapOut)) {
+                const b = await CfpBracket.findOne({ season }, { participants: 1, _id: 0 }).lean();
+                seasonRecapOut[season] = !!(b && (b.participants || []).length);
+            }
+            return seasonRecapOut[season];
+        };
+
         for (const user of users) {
             if (!wantsType(user, 'recapReady')) continue;
-            if (!isRecapSeason(new Date(now), seasons.sportForLeague(user.league))) continue;
+            const sport = seasons.sportForLeague(user.league);
+            if (!isRecapSeason(new Date(now), sport)) continue;
             const season = seasons.seasonForLeague(user.league);
             if (season == null) continue;
+            if (sport !== 'basketball' && await footballDone(season)) continue;
 
             let payload;
             try {

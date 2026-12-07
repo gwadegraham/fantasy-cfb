@@ -347,8 +347,10 @@
         return res.json();
     }
 
-    // Returns true when it showed the story, so the caller holds the weekly
-    // popup back for this page load (it comes on the next one). `force`
+    // Returns true once the season recap is OUT for this league (shown now,
+    // or seen before), and the caller then shows no weekly popup: football's
+    // weekly recaps end where this one begins — conference championship week
+    // and the bowls included (Dec 2026). The weeks stay on My Team. `force`
     // (?seasonRecap=1, or ?seasonRecap=<season>) skips the gate and the key.
     async function maybeShowSeasonPopup(opts) {
         opts = opts || {};
@@ -357,7 +359,9 @@
         const key = seasonSeenKeyFor(opts.league);
         if (!opts.force) {
             if (!isSeasonRecapWindow(now)) return false;
-            try { if (localStorage.getItem(key) === String(bowlSeasonOf(now))) return false; } catch (e) { /* private mode: ask */ }
+            // Already seen this season: it is out, so the weekly popup stays
+            // quiet too — no request needed to know that.
+            try { if (localStorage.getItem(key) === String(bowlSeasonOf(now))) return true; } catch (e) { /* private mode: ask */ }
         }
         const data = await fetchSeasonRecap(opts.league, opts.season || 'latest', opts.userId);
         // Not ready (no bracket yet): nothing burned, ask again next page.
@@ -393,8 +397,9 @@
                 window.ccRecap.maybeShowSeasonPopup({
                     league: league, userId: meta.userId, force: seasonForce,
                     season: /^\d{4}$/.test(sr || '') ? sr : null
-                }).catch(function () { return false; }).then(function (shown) {
-                    if (!shown) window.ccRecap.maybeShowPopup({ league: league, userId: meta.userId, force: force });
+                }).catch(function () { return false; }).then(function (seasonOut) {
+                    // ?recapPopup=1 still forces the weekly one, for testing.
+                    if (!seasonOut || force) window.ccRecap.maybeShowPopup({ league: league, userId: meta.userId, force: force });
                 });
             } catch (e) { /* non-fatal */ }
         });

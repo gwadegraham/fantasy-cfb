@@ -22,6 +22,7 @@ const { useMongo, mirrorUsers } = require('./helpers/mongo');
 const User = require('../models/user');
 const Franchise = require('../models/franchise');
 const push = require('../modules/push-notify');
+const CfpBracket = require('../models/cfpBracket');
 
 useMongo();
 
@@ -319,5 +320,29 @@ describe('notifyRecapReady — a basketball league', () => {
 
         expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(String(global.fetch.mock.calls[0][0])).toContain(`/${LEAGUE}/2026/`);
+    });
+});
+
+// Football's weekly recaps end where the Regular Season Recap begins: once the
+// season's CFP bracket is stored, no more "your week is written up" pushes —
+// not for conference championship week, not for the bowls.
+describe('notifyRecapReady — after the Regular Season Recap', () => {
+    const DEC_MONDAY = Date.parse('2026-12-07T13:05:00Z');
+
+    it('still tells a football manager before the bracket is stored', async () => {
+        await manager('Ann');
+        expect(await push.notifyRecapReady(DEC_MONDAY)).toMatchObject({ sent: 1 });
+    });
+
+    it('is quiet for a football league once the bracket is stored', async () => {
+        await manager('Ann');
+        await CfpBracket.create({ season: SEASON, teamCount: 12, participants: [{ teamId: 1, school: 'Georgia', seed: 1 }] });
+        expect(await push.notifyRecapReady(DEC_MONDAY)).toMatchObject({ due: 0, sent: 0 });
+    });
+
+    it('an empty bracket shell does not count as stored', async () => {
+        await manager('Ann');
+        await CfpBracket.create({ season: SEASON, teamCount: 12, participants: [] });
+        expect(await push.notifyRecapReady(DEC_MONDAY)).toMatchObject({ sent: 1 });
     });
 });
