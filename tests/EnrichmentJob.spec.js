@@ -14,11 +14,12 @@ jest.mock('../modules/cfbd-calendar', () => ({
     getCalendar: jest.fn(() => Promise.reject(new Error('no calendar stub')))
 }));
 jest.mock('../modules/score-update', () => ({
-    resolveCurrentWeek: jest.fn(() => null)
+    resolveCurrentWeek: jest.fn(() => null),
+    bracketWindowOpen: jest.fn(() => false)
 }));
 
 const { getCalendar } = require('../modules/cfbd-calendar');
-const { resolveCurrentWeek } = require('../modules/score-update');
+const { resolveCurrentWeek, bracketWindowOpen } = require('../modules/score-update');
 
 const { internalFetch } = require('../modules/internal-api');
 const { sendJobEmail } = require('../modules/job-mailer');
@@ -67,6 +68,9 @@ describe('update-enrichment-job run()', () => {
             } else if (url.includes('/enrich')) {
                 res.status = over.enrichStatus || 200;
                 res.json = () => Promise.resolve(over.enrichBody || { updated: 130 });
+            } else if (url.includes('/schedule') && opts && opts.body && JSON.parse(opts.body).seasonType === 'postseason') {
+                res.status = over.postStatus || 201;
+                res.json = () => Promise.resolve(over.postBody || { created: 40, updated: 6, total: 46 });
             } else if (url.includes('/schedule')) {
                 res.status = over.scheduleStatus || 201;
                 res.json = () => Promise.resolve(over.scheduleBody || { created: 12, updated: 700, total: 712 });
@@ -245,6 +249,45 @@ describe('update-enrichment-job run()', () => {
 
         // Failures always email, regardless of JOB_EMAIL_ON_SUCCESS.
         expect(sendJobEmail).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    });
+    // Dec 2026: the CFP bracket showed every first-round game with no date or
+    // TV, because postseason games only reached the collection once scoring
+    // hit the postseason week, so the media pass had nowhere to write.
+    describe('postseason schedule', () => {
+        const postCalls = () => global.fetch.mock.calls.filter(c => c[0].includes('/schedule')
+            && c[1].body && JSON.parse(c[1].body).seasonType === 'postseason');
+
+        test('inside the bracket window: pulls the postseason games, before media', async () => {
+            bracketWindowOpen.mockReturnValueOnce(true);
+            stubFetch();
+            const results = await enrichmentJob.run();
+
+            expect(postCalls()).toHaveLength(1);
+            const urls = dataCalls().map(c => c[0] + (c[1].body || ''));
+            expect(urls.findIndex(u => u.includes('postseason')))
+                .toBeLessThan(urls.findIndex(u => u.includes('/media')));
+            expect(results.postSchedule.body.created).toBe(40);
+
+            const finish = global.fetch.mock.calls.find(c => c[0].includes('/job-runs/run-1'));
+            expect(JSON.parse(finish[1].body).message).toContain('46 postseason games scheduled');
+        });
+
+        test('outside it: one schedule call, regular season only', async () => {
+            stubFetch();
+            await enrichmentJob.run();
+            expect(postCalls()).toHaveLength(0);
+            expect(global.fetch.mock.calls.filter(c => c[0].includes('/schedule'))).toHaveLength(1);
+        });
+
+        test('a failed postseason pull does not fail the run', async () => {
+            bracketWindowOpen.mockReturnValueOnce(true);
+            stubFetch({ postStatus: 400, postBody: { message: 'CFBD hiccup' } });
+            const results = await enrichmentJob.run();
+
+            expect(results.postSchedule.status).toBe(400);
+            const finish = global.fetch.mock.calls.find(c => c[0].includes('/job-runs/run-1'));
+            expect(JSON.parse(finish[1].body).status).toBe('success');
+        });
     });
 });
 
