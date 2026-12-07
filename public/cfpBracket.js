@@ -68,10 +68,13 @@
     }
 
     // How much of the top of the window the navbar covers once the page has
-    // scrolled. Not always its height: #navbar is position: sticky, but on
-    // phones html/body carry overflow-x: hidden, which makes body its own
-    // scroll container, so the bar scrolls away with the page (measured Dec
-    // 2026). A sticky element only pins when every ancestor up to the
+    // scrolled. Not always its height: #navbar is position: sticky, but this
+    // page sets overflow-x: hidden on html.cfp-page and its body (top of
+    // cfpBracket.css, every width), which makes body its own scroll container,
+    // so the bar scrolls away with the page and this returns 0 here today
+    // (measured Dec 2026). It reads the CSS rather than assuming, so dropping
+    // that rule would reserve the navbar's height instead of hiding a heading
+    // under it. A sticky element only pins when every ancestor up to the
     // document's scroller is overflow: visible.
     function pinnedNavHeight() {
         var nav = document.getElementById('navbar');
