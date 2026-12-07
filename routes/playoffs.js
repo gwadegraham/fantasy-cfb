@@ -18,6 +18,15 @@ const activeSeason = require('../modules/active-season');
 // routes/games.js and routes/rankings.js call /games and /rankings.
 
 // Getting One By Season
+// The host of a first-round game: the better (lower-numbered) seed. Falls
+// back to the second slot only when the seeds are missing, which is the old
+// assumption and was right for the 2024-25 payloads.
+function firstRoundHost(teams) {
+    const seeded = (teams || []).filter(t => t && Number.isFinite(Number(t.seed)) && t.seed != null);
+    if (seeded.length === 2) return Number(seeded[0].seed) <= Number(seeded[1].seed) ? seeded[0] : seeded[1];
+    return (teams || [])[1] || null;
+}
+
 router.get('/cfp/:season', async (req, res) => {
     // Answer garbage input directly instead of letting Mongo's cast failure
     // surface as a 500 in the logs.
@@ -816,10 +825,13 @@ router.get('/bracket/:season/:league', async (req, res) => {
                 };
             });
 
-            // Projected FR venue: higher seed (last in teams array) hosts
+            // Projected FR venue: the higher seed hosts, on campus. Chosen by
+            // seed, never by position: CFBD's 2026 bracket lists the higher
+            // seed FIRST, and reading teams[1] put all four first-round games
+            // at the visiting team's stadium.
             let projectedVenue = null;
             if (!gameDoc && g.round === 'first_round' && teams.length === 2) {
-                const homeTeam = teams[1];
+                const homeTeam = firstRoundHost(teams);
                 if (homeTeam) {
                     const homeTDoc = teamMap[homeTeam.teamId];
                     if (homeTDoc && homeTDoc.location && homeTDoc.location.name) {
@@ -941,3 +953,4 @@ router.get('/bracket/:season/:league', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.firstRoundHost = firstRoundHost;
