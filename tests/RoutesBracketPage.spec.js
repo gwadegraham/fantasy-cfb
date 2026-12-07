@@ -465,3 +465,40 @@ describe('the projected bracket', () => {
         expect(res.body.message).toBe('Invalid season');
     });
 });
+
+// Between Selection Sunday and the postseason games being pulled, there is no
+// Game doc, so the page names the first-round stadium itself. The higher seed
+// hosts on campus. CFBD lists the higher seed FIRST (5v12 in this real
+// payload, and again in 2026), and picking the second slot put all four games
+// at the visiting team's stadium.
+describe('first-round stadium before the games are pulled', () => {
+    beforeEach(async () => {
+        await seedCommon();
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON }));
+    });
+
+    test('each first-round game is at the higher seed\'s stadium', async () => {
+        const res = await get(GRAHAM);
+        const fr = res.body.games.filter(g => g.round === 'first_round');
+        expect(fr).toHaveLength(4);
+        fr.forEach(g => {
+            const host = g.teams.reduce((a, b) => (a.seed <= b.seed ? a : b));
+            expect(g.game).toBeNull();
+            expect(g.projectedVenue).toBe(`${host.school} Stadium`);
+        });
+        // The 5 seed hosts the 12, whichever slot it sits in.
+        const five = res.body.games.find(g => g.round === 'first_round' && g.teams.some(t => t.seed === 5));
+        expect(five.projectedVenue).toBe(`${bySeed(res.body, 5).school} Stadium`);
+    });
+});
+
+describe('firstRoundHost', () => {
+    const { firstRoundHost } = require('../routes/playoffs');
+    test('the lower-numbered seed, in either order', () => {
+        expect(firstRoundHost([{ seed: 5, school: 'A' }, { seed: 12, school: 'B' }]).school).toBe('A');
+        expect(firstRoundHost([{ seed: 12, school: 'B' }, { seed: 5, school: 'A' }]).school).toBe('A');
+    });
+    test('without seeds, the second slot (the old rule)', () => {
+        expect(firstRoundHost([{ school: 'A' }, { school: 'B' }]).school).toBe('B');
+    });
+});
