@@ -502,3 +502,75 @@ describe('firstRoundHost', () => {
         expect(firstRoundHost([{ school: 'A' }, { school: 'B' }]).school).toBe('B');
     });
 });
+
+// The card draws teams[0] on top and teams[1] below. The home team, the better
+// seed, belongs on the bottom (Graham, 7 Dec 2026); CFBD lists it first.
+describe('home team on the bottom', () => {
+    beforeEach(async () => {
+        await seedCommon();
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON }));
+    });
+
+    test('every fully seeded game lists the better seed second', async () => {
+        const res = await get(GRAHAM);
+        const both = res.body.games.filter(g => g.teams.length === 2 && g.teams.every(t => t && t.seed != null));
+        expect(both.length).toBeGreaterThan(0);
+        both.forEach(g => expect(g.teams[1].seed).toBeLessThan(g.teams[0].seed));
+    });
+});
+
+describe('homeOnBottom', () => {
+    const { homeOnBottom } = require('../routes/playoffs');
+    test('flips CFBD order, keeps an already-correct one', () => {
+        expect(homeOnBottom([{ seed: 5 }, { seed: 12 }]).map(t => t.seed)).toEqual([12, 5]);
+        expect(homeOnBottom([{ seed: 12 }, { seed: 5 }]).map(t => t.seed)).toEqual([12, 5]);
+    });
+    test('a bye team waiting on a TBD opponent sits on the bottom', () => {
+        const bye = { seed: 1, firstRoundBye: true };
+        expect(homeOnBottom([bye, null])).toEqual([null, bye]);
+        expect(homeOnBottom([bye])).toEqual([null, bye]);
+    });
+    test('unseeded or one non-bye team: stored order', () => {
+        expect(homeOnBottom([{ school: 'A' }, { school: 'B' }]).map(t => t.school)).toEqual(['A', 'B']);
+        expect(homeOnBottom([{ seed: 6 }, null])).toEqual([{ seed: 6 }, null]);
+        expect(homeOnBottom(undefined)).toEqual([]);
+    });
+});
+
+// Selection day: CFBD has game ids for the four first-round games only, so the
+// stored bracket has nothing else (Dec 2026). The page drew three empty
+// columns and never showed the four bye teams.
+describe('selection-day bracket (first round only)', () => {
+    beforeEach(async () => {
+        await seedCommon();
+        const frOnly = derived.games.filter(g => g.round === 'first_round');
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON, games: frOnly, champion: null }));
+    });
+
+    test('every round is drawn, with the bye teams in the quarterfinals', async () => {
+        const res = await get(GRAHAM);
+        const count = r => res.body.games.filter(g => g.round === r).length;
+        expect([count('first_round'), count('quarterfinal'), count('semifinal'), count('championship')]).toEqual([4, 4, 2, 1]);
+        const qfs = res.body.games.filter(g => g.round === 'quarterfinal').sort((a, b) => a.roundOrder - b.roundOrder);
+        expect(qfs.map(g => g.teams[1].seed)).toEqual([1, 4, 2, 3]);
+        qfs.forEach(g => {
+            expect(g.teams[0]).toBeNull();
+            expect(g.teams[1].school).toBe(bySeed(res.body, g.teams[1].seed).school);
+        });
+    });
+
+    test('each first-round game lines up with the quarterfinal it feeds', async () => {
+        const res = await get(GRAHAM);
+        const fr = res.body.games.filter(g => g.round === 'first_round').sort((a, b) => a.roundOrder - b.roundOrder);
+        expect(fr.map(g => g.teams.map(t => t.seed))).toEqual([[9, 8], [12, 5], [10, 7], [11, 6]]);
+    });
+});
+
+describe('fillBracketSlots', () => {
+    const { fillBracketSlots } = require('../routes/playoffs');
+    test('a complete bracket keeps every stored game and adds none', () => {
+        const out = fillBracketSlots(derived.games, derived.participants);
+        expect(out).toHaveLength(derived.games.length);
+        expect(out.every(g => g.gameId != null)).toBe(true);
+    });
+});
