@@ -371,8 +371,64 @@
         return true;
     }
 
+    // ---- Season Recap popup (the whole season) ------------------------------
+    // modules/full-season-recap.js: ready once the national champion is
+    // stored, late January. Once per league and season, in January or
+    // February. It supersedes the Regular Season Recap: when it is out, that
+    // one is marked seen too, so the two never both pop.
+    function isFullSeasonRecapWindow(date) {
+        const m = date.getMonth() + 1;
+        return m === 1 || m === 2;
+    }
+    // January and February belong to the season that started the August before.
+    function finalSeasonOf(date) {
+        return date.getMonth() <= 1 ? date.getFullYear() - 1 : date.getFullYear();
+    }
+    const FULL_SEEN_KEY = 'ccFullSeasonRecapSeen';
+    const fullSeasonSeenKeyFor = (league) => FULL_SEEN_KEY + ':' + (league || '');
+
+    async function fetchFullSeasonRecap(league, season, userId) {
+        const res = await fetch(
+            `/standings/full-season-recap/${encodeURIComponent(league)}/${encodeURIComponent(season)}/${encodeURIComponent(userId)}`,
+            { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return null;
+        return res.json();
+    }
+
+    function showFullSeasonPopup(data) {
+        if (!data || !data.ready || !(data.slides || []).length) return;
+        openStory(data.slides, { ctaHref: null, recap: data, league: data.league, label: 'Season recap' });
+    }
+
+    // Returns true once the Season Recap is OUT for this league (shown now,
+    // or seen before); the caller then offers neither the Regular Season
+    // Recap nor the weekly popup. `force` (?fullSeasonRecap=1, or
+    // ?fullSeasonRecap=<season>) skips the gate and the keys.
+    async function maybeShowFullSeasonPopup(opts) {
+        opts = opts || {};
+        if ((opts.sport || sportOfLeague(opts.league)) === 'basketball') return false;
+        const now = new Date();
+        const key = fullSeasonSeenKeyFor(opts.league);
+        if (!opts.force) {
+            if (!isFullSeasonRecapWindow(now)) return false;
+            try { if (localStorage.getItem(key) === String(finalSeasonOf(now))) return true; } catch (e) { /* private mode: ask */ }
+        }
+        const data = await fetchFullSeasonRecap(opts.league, opts.season || 'latest', opts.userId);
+        // Not ready (no champion yet): nothing burned, ask again next page.
+        if (!data || !data.ready) return false;
+        showFullSeasonPopup(data);
+        if (!opts.force) {
+            try {
+                localStorage.setItem(key, String(data.season));
+                localStorage.setItem(seasonSeenKeyFor(opts.league), String(data.season));
+            } catch (e) { /* nowhere to remember it */ }
+        }
+        return true;
+    }
+
     window.ccRecap = { cardHtml, seenKeyFor, selectorHtml, fetchRecap, mountInline, showPopup, closePopup, maybeShowPopup, recapWindowKey, isRecapSeason, movement, ordinal, mascotPose,
-        fetchSeasonRecap, showSeasonPopup, maybeShowSeasonPopup, isSeasonRecapWindow, bowlSeasonOf, seasonSeenKeyFor };
+        fetchSeasonRecap, showSeasonPopup, maybeShowSeasonPopup, isSeasonRecapWindow, bowlSeasonOf, seasonSeenKeyFor,
+        fetchFullSeasonRecap, showFullSeasonPopup, maybeShowFullSeasonPopup, isFullSeasonRecapWindow, finalSeasonOf, fullSeasonSeenKeyFor };
 
     // App-wide auto-run: after the page's userState is in scope, offer the
     // weekly popup to the logged-in viewer (their own recap, not the profile
@@ -394,17 +450,33 @@
                 // ?seasonRecap=2025 forces a past season's.
                 const sr = qs.get('seasonRecap');
                 const seasonForce = !!sr && sr !== '0';
-                window.ccRecap.maybeShowSeasonPopup({
-                    league: league, userId: meta.userId, force: seasonForce,
-                    season: /^\d{4}$/.test(sr || '') ? sr : null
-                }).catch(function () { return false; }).then(function (seasonOut) {
+                // The whole-season Season Recap outranks both: once it is out
+                // (late January) neither of the others pops. ?fullSeasonRecap=1
+                // or =2025 forces it.
+                const fr = qs.get('fullSeasonRecap');
+                const fullForce = !!fr && fr !== '0';
+                const yearOf = (v) => /^\d{4}$/.test(v || '') ? v : null;
+                const next = function (seasonOut) {
                     // ?recapPopup=1 still forces the weekly one, for testing.
                     if (!seasonOut || force) window.ccRecap.maybeShowPopup({ league: league, userId: meta.userId, force: force });
+                };
+                const regular = function () {
+                    return window.ccRecap.maybeShowSeasonPopup({
+                        league: league, userId: meta.userId, force: seasonForce, season: yearOf(sr)
+                    }).catch(function () { return false; }).then(next);
+                };
+                // A forced Regular Season Recap skips the full one, so each
+                // demo param shows exactly its own story.
+                if (seasonForce && !fullForce) { regular(); return; }
+                window.ccRecap.maybeShowFullSeasonPopup({
+                    league: league, userId: meta.userId, force: fullForce, season: yearOf(fr)
+                }).catch(function () { return false; }).then(function (fullOut) {
+                    if (!fullOut) regular();
                 });
             } catch (e) { /* non-fatal */ }
         });
     }
 
     // Allow node/jest to exercise the pure gating helpers.
-    if (typeof module !== 'undefined' && module.exports) module.exports = { recapWindowKey, isRecapSeason, isSeasonRecapWindow, bowlSeasonOf };
+    if (typeof module !== 'undefined' && module.exports) module.exports = { recapWindowKey, isRecapSeason, isSeasonRecapWindow, bowlSeasonOf, isFullSeasonRecapWindow, finalSeasonOf };
 })();

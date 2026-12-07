@@ -59,6 +59,13 @@ module.exports = {
             functions: 95,
             lines: 95
         },
+        // The whole-season Season Recap: same reasoning as the Regular one.
+        "./modules/full-season-recap.js": {
+            statements: 95,
+            branches: 78,
+            functions: 95,
+            lines: 95
+        },
         // Best Bets ranks real-money legs for the group. The ranking rules that
         // matter most are short branches (trap removal, the no-leak SP+
         // fallback, DK excluded from its own consensus), so branches is the

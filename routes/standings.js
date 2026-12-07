@@ -16,6 +16,7 @@ const { buildProjections, simulateTitleOdds, applyEngagement, attachBankedWeeks 
 const { buildAdvancedHighlights } = require('../modules/standings-highlights');
 const { buildWeeklyRecaps, indexUpsets, indexHoopsResults, completedWeeks } = require('../modules/weekly-recap');
 const { buildSeasonRecap } = require('../modules/season-recap');
+const { buildFullSeasonRecap } = require('../modules/full-season-recap');
 const CfpBracket = require('../models/cfpBracket');
 // Shared with the classic standings table and My Team, so a tied placement reads
 // the same everywhere.
@@ -713,6 +714,36 @@ router.get('/season-recap/:league/:season/:userId', async (req, res) => {
 
         const { upsetByGameId } = await footballRecapInputs(users, seasonNum);
         const recap = buildSeasonRecap({ user, leagueUsers: users, season: seasonNum, bracket, upsetByGameId });
+        res.json({ league, ...recap });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Season Recap: one manager's WHOLE season (bowls and CFP included) as a
+// story, ready once the stored CFP bracket names a national champion.
+// Football only. Like the Regular Season Recap, the bracket is read first and
+// alone: until the title game is final the answer is one small lookup.
+router.get('/full-season-recap/:league/:season/:userId', async (req, res) => {
+    try {
+        const { league, userId } = req.params;
+        let season = req.params.season;
+        if (season === 'latest') season = String(seasonForLeague(league));
+        const seasonNum = Number(season);
+        const empty = { league, season: seasonNum, userId, ready: false, slides: [] };
+        if (sportForLeague(league) === 'basketball' || !Number.isFinite(seasonNum)) return res.json(empty);
+
+        const bracket = await CfpBracket.findOne({ season: seasonNum }, { champion: 1, 'games.gameId': 1, _id: 0 }).lean();
+        if (!bracket || !bracket.champion || bracket.champion.teamId == null) return res.json(empty);
+
+        const users = await franchiseRepo.byLeagueAndSeason(league, seasonNum,
+            { fields: ['firstName', 'lastName', 'avatarUrl', 'color', 'seasons'] });
+        const user = users.find(u => String(u._id) === String(userId));
+        if (!user) return res.json(empty);
+
+        const champTeam = await Team.findOne({ id: bracket.champion.teamId }, { logos: 1, _id: 0 }).lean();
+        const championLogo = champTeam ? pickLogo(champTeam.logos) : null;
+        const recap = buildFullSeasonRecap({ user, leagueUsers: users, season: seasonNum, bracket, championLogo });
         res.json({ league, ...recap });
     } catch (err) {
         res.status(500).json({ message: err.message });

@@ -593,6 +593,16 @@ describe('bracketWindowOpen', () => {
         expect(bracketWindowOpen(calendar2026, at('2027-02-01T00:00:00Z'))).toBe(false);
     });
 
+    it('keeps asking for BRACKET_TAIL_DAYS after the window, to catch the champion', () => {
+        // The Season Recap opens on the stored champion, which CFBD only
+        // names once the title game is final.
+        const { BRACKET_TAIL_DAYS } = require('../modules/score-update');
+        expect(BRACKET_TAIL_DAYS).toBe(3);
+        expect(bracketWindowOpen(calendar2026, at('2027-01-29T12:00:00Z'))).toBe(true);   // 1.2 days past
+        expect(bracketWindowOpen(calendar2026, at('2027-01-31T07:00:00Z'))).toBe(true);   // just inside
+        expect(bracketWindowOpen(calendar2026, at('2027-01-31T09:00:00Z'))).toBe(false);  // just past
+    });
+
     it('is shut for the rest of the year', () => {
         expect(bracketWindowOpen(calendar2026, at('2026-08-11T00:00:00Z'))).toBe(false);
         expect(bracketWindowOpen(calendar2026, at('2026-10-01T00:00:00Z'))).toBe(false);
