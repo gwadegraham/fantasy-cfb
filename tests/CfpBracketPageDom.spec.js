@@ -335,3 +335,130 @@ describe('failures', () => {
         expect(el.textContent).toContain('No rankings available to project bracket');
     });
 });
+
+// Phones (Dec 2026): the bracket grid was a 620px box scrolling both ways, so a
+// swipe that started on it never reached Playoff Stakes. Below 960px the page
+// now shows one round at a time behind tabs, the viewer's own stakes above
+// them, and links to the sections below. jsdom applies no media queries, so
+// these check the markup and behaviour, not which layout is visible.
+describe('phone round tabs', () => {
+    const tabs = (root) => [...root.querySelectorAll('.cfp-round-tab')];
+    const activeTab = (root) => root.querySelector('.cfp-round-tab.active').textContent;
+    const activePanels = (root) => [...root.querySelectorAll('.cfp-bracket-linear .cfp-round-section.active')];
+
+    test('one tab per round; a finished bracket opens on the title game', async () => {
+        const root = await renderPage(payload());
+        expect(tabs(root).map(t => t.textContent)).toEqual(['First Round', 'Quarters', 'Semis', 'Final']);
+        expect(activeTab(root)).toBe('Final');
+        expect(activePanels(root)).toHaveLength(1);
+        expect(activePanels(root)[0].textContent).toContain('Miami');
+    });
+
+    test('opens on the first round with a game still to play', async () => {
+        const body = payload();
+        body.games[1].game.completed = false;   // the quarterfinal
+        const root = await renderPage(body);
+        expect(activeTab(root)).toBe('Quarters');
+    });
+
+    test('tapping a tab shows that round only', async () => {
+        const root = await renderPage(payload());
+        tabs(root)[0].click();
+        expect(activeTab(root)).toBe('First Round');
+        expect(activePanels(root)).toHaveLength(1);
+        expect(activePanels(root)[0].textContent).toContain('James Madison');
+        expect(tabs(root)[0].getAttribute('aria-selected')).toBe('true');
+    });
+
+    test('a sideways swipe changes round; a mostly vertical one does not', async () => {
+        const root = await renderPage(payload());
+        const linear = root.querySelector('.cfp-bracket-linear');
+        const swipe = (x0, y0, x1, y1) => {
+            const start = new Event('touchstart'); start.touches = [{ clientX: x0, clientY: y0 }];
+            const end = new Event('touchend'); end.changedTouches = [{ clientX: x1, clientY: y1 }];
+            linear.dispatchEvent(start); linear.dispatchEvent(end);
+        };
+        swipe(300, 400, 100, 410);          // leftward from Final: already last
+        expect(activeTab(root)).toBe('Final');
+        swipe(100, 400, 300, 410);          // rightward: back a round
+        expect(activeTab(root)).toBe('Semis');
+        swipe(100, 400, 180, 700);          // a page scroll, not a swipe
+        expect(activeTab(root)).toBe('Semis');
+    });
+
+    test('the picked round survives the live refresh repaint', async () => {
+        const body = payload();
+        body.games[1].game.completed = false;   // a quarterfinal under way: the page re-polls
+        const root = await renderPage(body);
+        tabs(root)[0].click();
+        window.scrollTo = jest.fn();
+        const before = global.fetch.mock.calls.length;
+        document.dispatchEvent(new Event('visibilitychange'));   // the same repaint the 30s tick does
+        await settle(); await settle();
+        expect(global.fetch.mock.calls.length).toBeGreaterThan(before);
+        expect(activeTab(document.getElementById('cfp-bracket'))).toBe('First Round');
+    });
+});
+
+describe('your stakes on phones', () => {
+    test('shows the viewer\'s franchise, teams still alive and max points', async () => {
+        const root = await renderPage(payload());
+        const mine = root.querySelector('.cfp-mine');
+        expect(mine.querySelector('.cfp-mine-label').textContent).toBe('Your stakes');
+        expect(mine.querySelector('.cfp-mine-alive').textContent).toBe('Oregon alive');
+        expect(mine.querySelector('.cfp-mine-pts').textContent).toContain('18');
+    });
+
+    test('says so once every team is out', async () => {
+        const body = payload();
+        body.participants.push({ teamId: 2483, school: 'Oregon', seed: 5, firstRoundBye: false, rank: 5,
+            bidType: 'at-large', conference: 'Big Ten', logos: [], owner: null, eliminatedIn: 'semifinal', maxPoints: 18 });
+        const root = await renderPage(body);
+        expect(root.querySelector('.cfp-mine-alive').textContent).toBe('No teams left');
+    });
+
+    test('absent for someone with no franchise in the league', async () => {
+        const body = payload({ franchiseSummary: [Object.assign({}, payload().franchiseSummary[0], { userId: 'someone-else' })] });
+        const root = await renderPage(body);
+        expect(root.querySelector('.cfp-mine')).toBeNull();
+    });
+});
+
+describe('jumping to the sections below', () => {
+    async function jump(setup) {
+        const root = await renderPage(payload());
+        const nav = document.createElement('nav');
+        nav.id = 'navbar';
+        nav.style.position = 'sticky';
+        nav.getBoundingClientRect = () => ({ height: 64 });
+        document.body.prepend(nav);
+        if (setup) setup();
+        root.querySelector('.cfp-stakes-section').getBoundingClientRect = () => ({ top: 900 });
+        window.scrollTo = jest.fn();
+        root.querySelector('.cfp-mine').click();
+        document.body.style.overflowY = '';
+        document.documentElement.style.overflowY = '';
+        return window.scrollTo.mock.calls[0][0];
+    }
+
+    test('a pinned navbar: lands below it, with a gap', async () => {
+        expect(await jump()).toEqual({ top: 900 - 64 - 16, behavior: 'smooth' });
+    });
+
+    // Measured on the real phone page: body is its own scroll container there,
+    // so the sticky navbar scrolls away and reserving its height left an 86px
+    // gap above Playoff Stakes.
+    test('a navbar that scrolls away: just the gap', async () => {
+        // overflow-x: hidden on both, as the real stylesheet sets them; browsers
+        // compute overflow-y to auto alongside it.
+        const setup = () => { document.documentElement.style.overflowY = 'auto'; document.body.style.overflowY = 'auto'; };
+        expect(await jump(setup)).toEqual({ top: 900 - 16, behavior: 'smooth' });
+    });
+
+    test('the more-below row links every section that exists', async () => {
+        const root = await renderPage(payload());
+        const links = [...root.querySelectorAll('.cfp-more-below a')].map(a => a.getAttribute('data-jump'));
+        expect(links).toEqual(['.cfp-stakes-section', '.cfp-points-section', '.cfp-field-section']);
+        links.forEach(sel => expect(root.querySelector(sel)).not.toBeNull());
+    });
+});
