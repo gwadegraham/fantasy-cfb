@@ -573,4 +573,16 @@ describe('fillBracketSlots', () => {
         expect(out).toHaveLength(derived.games.length);
         expect(out.every(g => g.gameId != null)).toBe(true);
     });
+    // Review finding on #681: CFBD can give a semifinal its game id before the
+    // quarterfinals are played. With no seeds to match, it was drawn as a third
+    // semifinal beside two placeholders.
+    test('a scheduled semifinal with both teams TBD takes its own slot', () => {
+        const early = derived.games.filter(g => g.round === 'first_round' || g.round === 'quarterfinal');
+        const games = early.concat([
+            { gameId: 998, round: 'semifinal', bracketSlot: 'SF2', roundOrder: 3, teams: [] },
+            { gameId: 999, round: 'semifinal', bracketSlot: 'SF1', roundOrder: 3, teams: [] }
+        ]);
+        const sfs = fillBracketSlots(games, derived.participants).filter(g => g.round === 'semifinal');
+        expect(sfs.map(g => [g.gameId, g.roundOrder])).toEqual([[999, 1], [998, 2]]);
+    });
 });

@@ -65,17 +65,30 @@ function fillBracketSlots(games, participants) {
     const stored = (games || []).slice();
     const seedsIn = g => (g.teams || []).filter(t => t && t.seed != null).map(t => Number(t.seed));
     const covers = (g, seeds) => seedsIn(g).some(s => seeds.includes(s));
-    const pick = (round, seeds) => stored.find(g => g.round === round && covers(g, seeds)) || null;
+    // By seed first. A scheduled game whose teams are still TBD has no seeds to
+    // match, so it takes the slot by CFBD's bracketSlot, else the next one of
+    // its round left over; without this it was drawn as a third semifinal
+    // beside two placeholders.
+    const used = new Set();
+    const pick = (round, seeds, slot) => {
+        const free = g => g.round === round && !used.has(g);
+        const g = stored.find(x => free(x) && covers(x, seeds))
+            || stored.find(x => free(x) && !seedsIn(x).length && x.bracketSlot === slot)
+            || stored.find(x => free(x) && !seedsIn(x).length && !/^[A-Z]+\d$/.test(String(x.bracketSlot || '')))
+            || null;
+        if (g) used.add(g);
+        return g;
+    };
     const placeholder = (round, slot, order, teams) =>
         ({ gameId: null, round, bracketSlot: slot, roundOrder: order, bowlName: null, teams });
     const out = [];
 
     QF_DRAW.forEach((d, i) => {
-        const fr = pick('first_round', d.fr);
+        const fr = pick('first_round', d.fr, null);
         if (fr) out.push({ ...fr, roundOrder: i + 1 });
     });
     QF_DRAW.forEach((d, i) => {
-        const qf = pick('quarterfinal', [d.bye].concat(d.fr));
+        const qf = pick('quarterfinal', [d.bye].concat(d.fr), `QF${i + 1}`);
         if (qf) { out.push({ ...qf, roundOrder: i + 1 }); return; }
         const p = bySeed.get(d.bye);
         out.push(placeholder('quarterfinal', `QF${i + 1}`, i + 1, p
@@ -84,15 +97,16 @@ function fillBracketSlots(games, participants) {
     });
     [QF_DRAW.slice(0, 2), QF_DRAW.slice(2)].forEach((half, i) => {
         const seeds = half.reduce((a, d) => a.concat([d.bye], d.fr), []);
-        const sf = pick('semifinal', seeds);
+        const sf = pick('semifinal', seeds, `SF${i + 1}`);
         out.push(sf ? { ...sf, roundOrder: i + 1 } : placeholder('semifinal', `SF${i + 1}`, i + 1, []));
     });
     const ch = stored.find(g => g.round === 'championship');
+    if (ch) used.add(ch);
     out.push(ch || placeholder('championship', 'CH', 1, []));
 
     // A stored game the draw could not place (an unseeded payload) is kept,
     // after the rest, rather than dropped.
-    stored.forEach(g => { if (!out.some(o => o.gameId != null && o.gameId === g.gameId)) out.push(g); });
+    stored.forEach(g => { if (!used.has(g)) out.push(g); });
     return out;
 }
 
