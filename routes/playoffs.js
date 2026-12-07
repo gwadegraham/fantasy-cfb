@@ -27,6 +27,89 @@ function firstRoundHost(teams) {
     return (teams || [])[1] || null;
 }
 
+// Display order for a matchup card: the home team, the better (lower-numbered)
+// seed, goes on the BOTTOM, scoreboard style. CFBD lists the better seed first,
+// so its order is flipped here. A quarterfinal whose first-round opponent is
+// still TBD keeps its bye team on the bottom too, since a bye seed outranks any
+// first-round winner. Anything else unseeded keeps its stored order.
+function homeOnBottom(teams) {
+    const list = teams || [];
+    const seedOf = t => (t && t.seed != null && Number.isFinite(Number(t.seed))) ? Number(t.seed) : null;
+    if (list.length === 2 && seedOf(list[0]) != null && seedOf(list[1]) != null) {
+        return seedOf(list[0]) < seedOf(list[1]) ? [list[1], list[0]] : list.slice();
+    }
+    const known = list.filter(Boolean);
+    if (known.length === 1 && known[0].firstRoundBye) return [null, known[0]];
+    return list.slice();
+}
+
+// Where every seed sits in the twelve-team draw, top to bottom. Each
+// quarterfinal is a bye seed against the winner of one first-round game; the
+// first two quarterfinals feed semifinal 1, the last two semifinal 2.
+const QF_DRAW = [
+    { bye: 1, fr: [8, 9] },
+    { bye: 4, fr: [5, 12] },
+    { bye: 2, fr: [7, 10] },
+    { bye: 3, fr: [6, 11] }
+];
+
+// A stored bracket only holds the games CFBD has scheduled. After selection
+// that is the four first-round games: CFBD lists the quarterfinals, semis and
+// title game as slots with no game id, and deriveBracket skips them. Without
+// this the page drew three empty columns and never showed the four bye teams.
+// Fills each missing game as a placeholder (bye team vs TBD, or TBD vs TBD)
+// and puts every game in draw order, so each first-round game lines up with
+// the quarterfinal it feeds. Display only: scoring reads the stored doc.
+function fillBracketSlots(games, participants) {
+    const bySeed = new Map((participants || []).filter(p => p && p.seed != null).map(p => [Number(p.seed), p]));
+    const stored = (games || []).slice();
+    const seedsIn = g => (g.teams || []).filter(t => t && t.seed != null).map(t => Number(t.seed));
+    const covers = (g, seeds) => seedsIn(g).some(s => seeds.includes(s));
+    // By seed first. A scheduled game whose teams are still TBD has no seeds to
+    // match, so it takes the slot by CFBD's bracketSlot, else the next one of
+    // its round left over; without this it was drawn as a third semifinal
+    // beside two placeholders.
+    const used = new Set();
+    const pick = (round, seeds, slot) => {
+        const free = g => g.round === round && !used.has(g);
+        const g = stored.find(x => free(x) && covers(x, seeds))
+            || stored.find(x => free(x) && !seedsIn(x).length && x.bracketSlot === slot)
+            || stored.find(x => free(x) && !seedsIn(x).length && !/^[A-Z]+\d$/.test(String(x.bracketSlot || '')))
+            || null;
+        if (g) used.add(g);
+        return g;
+    };
+    const placeholder = (round, slot, order, teams) =>
+        ({ gameId: null, round, bracketSlot: slot, roundOrder: order, bowlName: null, teams });
+    const out = [];
+
+    QF_DRAW.forEach((d, i) => {
+        const fr = pick('first_round', d.fr, null);
+        if (fr) out.push({ ...fr, roundOrder: i + 1 });
+    });
+    QF_DRAW.forEach((d, i) => {
+        const qf = pick('quarterfinal', [d.bye].concat(d.fr), `QF${i + 1}`);
+        if (qf) { out.push({ ...qf, roundOrder: i + 1 }); return; }
+        const p = bySeed.get(d.bye);
+        out.push(placeholder('quarterfinal', `QF${i + 1}`, i + 1, p
+            ? [null, { teamId: p.teamId, school: p.school, seed: p.seed, firstRoundBye: true }]
+            : []));
+    });
+    [QF_DRAW.slice(0, 2), QF_DRAW.slice(2)].forEach((half, i) => {
+        const seeds = half.reduce((a, d) => a.concat([d.bye], d.fr), []);
+        const sf = pick('semifinal', seeds, `SF${i + 1}`);
+        out.push(sf ? { ...sf, roundOrder: i + 1 } : placeholder('semifinal', `SF${i + 1}`, i + 1, []));
+    });
+    const ch = stored.find(g => g.round === 'championship');
+    if (ch) used.add(ch);
+    out.push(ch || placeholder('championship', 'CH', 1, []));
+
+    // A stored game the draw could not place (an unseeded payload) is kept,
+    // after the rest, rather than dropped.
+    stored.forEach(g => { if (!used.has(g)) out.push(g); });
+    return out;
+}
+
 router.get('/cfp/:season', async (req, res) => {
     // Answer garbage input directly instead of letting Mongo's cast failure
     // surface as a 500 in the logs.
@@ -783,6 +866,8 @@ router.get('/bracket/:season/:league', async (req, res) => {
             projected = true;
         }
 
+        if (!projected) bracket.games = fillBracketSlots(bracket.games, bracket.participants);
+
         // Enrich bracket teams with logos, colors, and franchise ownership
         const allTeamIds = new Set();
         (bracket.participants || []).forEach(p => allTeamIds.add(p.teamId));
@@ -842,7 +927,7 @@ router.get('/bracket/:season/:league', async (req, res) => {
 
             return {
                 ...g,
-                teams,
+                teams: homeOnBottom(teams),
                 feedsFrom: g.feedsFrom || null,
                 projectedVenue,
                 game: gameDoc ? {
@@ -954,3 +1039,5 @@ router.get('/bracket/:season/:league', async (req, res) => {
 
 module.exports = router;
 module.exports.firstRoundHost = firstRoundHost;
+module.exports.homeOnBottom = homeOnBottom;
+module.exports.fillBracketSlots = fillBracketSlots;
