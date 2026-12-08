@@ -203,6 +203,39 @@ describe('placeholderGames', () => {
         expect(qf1.sides.map(s => s.label)).toEqual(['8/9 seed winner', '1 seed']);
     });
 
+    describe('contenders: every team that can still reach the slot', () => {
+        test('a quarterfinal: the bye team and both first-round teams', () => {
+            const qf1 = placeholderGames({ schedule, participants, games: [fr89()] })[0];
+            expect(qf1.contenders.sort()).toEqual([101, 108, 109]);
+        });
+        test('a first-round loser drops out', () => {
+            const qf1 = placeholderGames({ schedule, participants,
+                games: [fr89({ completed: true, homePoints: 17, awayPoints: 24 })] })[0];
+            expect(qf1.contenders.sort()).toEqual([101, 109]);
+        });
+        test('a semifinal: everyone in both feeding quarterfinals, scheduled or not', () => {
+            const sf1 = placeholderGames({ schedule, participants, games: [] }).find(p => p.slot === 'SF1');
+            // QF1 = 1, 8, 9; QF2 (not on the schedule) = 4, 5, 12.
+            expect(sf1.contenders.sort()).toEqual([101, 104, 105, 108, 109, 112]);
+        });
+        test('the title game: the whole field until games are decided', () => {
+            const ch = placeholderGames({ schedule, participants, games: [] }).find(p => p.slot === 'CH');
+            expect(ch.contenders).toHaveLength(12);
+        });
+        test('a decided quarterfinal sends only its winner on', () => {
+            const qf = post({ id: 60, notes: 'College Football Playoff Quarterfinal at the Chick-fil-A Peach Bowl',
+                homeId: 101, awayId: 109, completed: true, homePoints: 31, awayPoints: 28 });
+            const sf1 = placeholderGames({ schedule, participants, games: [qf] }).find(p => p.slot === 'SF1');
+            expect(sf1.contenders.sort()).toEqual([101, 104, 105, 112]);
+        });
+        test('a listed, unplayed quarterfinal sends its two teams on', () => {
+            const qf = post({ id: 60, notes: 'College Football Playoff Quarterfinal at the Chick-fil-A Peach Bowl',
+                homeId: 101, awayId: 109 });
+            const sf1 = placeholderGames({ schedule, participants, games: [qf] }).find(p => p.slot === 'SF1');
+            expect(sf1.contenders.sort()).toEqual([101, 104, 105, 109, 112]);
+        });
+    });
+
     test('nothing scheduled -> nothing', () => {
         expect(placeholderGames({ schedule: null, participants, games: [] })).toEqual([]);
         expect(placeholderGames()).toEqual([]);

@@ -97,6 +97,19 @@ describe('Bowls / Playoffs', () => {
     test('the chips below still apply on top', () => {
         expect(ids(post('playoff', 'league'))).toEqual([2]);
     });
+    test('"My teams" keeps a scheduled CFP game one of my teams can still reach', () => {
+        const p = page();
+        p.run(`window.localStorage.setItem('userId', 'me');
+               sbState.key = SB_POST; sbState.post = null; sbState.filter = 'mine';
+               sbState.games = [
+                   { id: 'cfp-SF1', placeholder: true, contenderOwners: ['me'], home: {}, away: {} },
+                   { id: 'cfp-SF2', placeholder: true, contenderOwners: ['other'], home: {}, away: {} }
+               ];`);
+        expect(ids(p)).toEqual(['cfp-SF1']);
+        // ...and a remembered "My teams" opens on it rather than falling back to All.
+        p.run(`window.localStorage.setItem(sbFilterKey(), 'mine');`);
+        expect(p.run('defaultFilter(sbState.games)')).toBe('mine');
+    });
     test('a stale choice is ignored off the postseason', () => {
         const p = post('bowl');
         p.run('sbState.key = 15;');
@@ -159,6 +172,13 @@ describe('a scheduled CFP card', () => {
         expect(card.querySelectorAll('a')).toHaveLength(0);
         expect(card.querySelector('.sb-bowl-line').textContent).toBe('CFP Semifinal · Orange Bowl');
         expect(card.querySelector('.sb-meta').textContent).toBe('TNT/truTV');
+    });
+
+    test('in "My league" only for a team that might get there: not highlighted', () => {
+        const { run, doc } = cardPage();
+        const ph = Object.assign({}, PH, { leagueGame: true, contenderOwners: ['u1'] });
+        doc.getElementById('scoreboard-content').innerHTML = run(`cardHtml(${JSON.stringify(ph)})`);
+        expect(doc.querySelector('.sb-card').classList.contains('is-league')).toBe(false);
     });
 
     test('a tap on it opens no game; a tap on a real card does', () => {

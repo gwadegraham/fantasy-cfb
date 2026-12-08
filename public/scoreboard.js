@@ -131,6 +131,14 @@ function isMine(side) {
     return !!(me && side && side.owner && String(side.owner.userId) === String(me));
 }
 
+// A game for "My teams": one of the viewer's teams is on it, or — for a CFP
+// game whose sides aren't decided yet — can still reach it.
+function involvesMe(g) {
+    if (isMine(g.home) || isMine(g.away)) return true;
+    var me = sbViewerId();
+    return !!(me && (g.contenderOwners || []).indexOf(String(me)) !== -1);
+}
+
 function ownerHtml(side) {
     var o = side.owner;
     if (!o) return '';
@@ -230,7 +238,9 @@ function cardHtml(game) {
     // its own line, since "TBD vs TBD" alone says nothing about which game it
     // is. No game page exists, so the card is not a link.
     if (game.placeholder) {
-        return '<div class="sb-card sb-state-pre sb-placeholder' + (game.leagueGame ? ' is-league' : '') + '"'
+        // Highlighted only for an owner actually drawn on it; a card that is
+        // in "My league" for a team that might still get there stays plain.
+        return '<div class="sb-card sb-state-pre sb-placeholder' + (game.home.owner || game.away.owner ? ' is-league' : '') + '"'
             + ' data-slot="' + esc(game.slot) + '">'
             + '<div class="sb-card-head">'
             + '<span class="sb-state">' + esc(stateLabel(game)) + '</span>'
@@ -284,7 +294,7 @@ function visibleGames() {
     }
     return slate.filter(function (g) {
         if (sbState.filter === 'league') return g.leagueGame;
-        if (sbState.filter === 'mine') return isMine(g.home) || isMine(g.away);
+        if (sbState.filter === 'mine') return involvesMe(g);
         if (sbState.filter === 'top25') return g.ranked;
         return true;
     });
@@ -319,7 +329,7 @@ function defaultFilter(games) {
     var league = list.some(function (g) { return g.leagueGame; });
     var saved = savedFilter();
     if (saved === 'mine') {
-        return list.some(function (g) { return isMine(g.home) || isMine(g.away); }) ? 'mine' : 'all';
+        return list.some(involvesMe) ? 'mine' : 'all';
     }
     if (saved && saved !== 'league') return saved;
     return league ? 'league' : 'all';

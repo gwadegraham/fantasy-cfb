@@ -635,4 +635,17 @@ describe('shapeGames with scheduled CFP placeholders', () => {
     test('with no placeholders, nothing changes', () => {
         expect(shapeGames([], ctx)).toEqual([]);
     });
+    test('a league game when an owned team can still reach it, though no owner is drawn', () => {
+        const owned = Object.assign({}, ctx, { owners: { 105: { userId: 'u1', name: 'Al' }, 112: { userId: 'u1', name: 'Al' } } });
+        const [g] = shapeGames([], owned, [Object.assign(ph('QF2'), { contenders: [104, 105, 112] })]);
+        expect(g.home.owner).toBeNull();
+        expect(g.away.owner).toBeNull();
+        expect(g.leagueGame).toBe(true);
+        expect(g.contenderOwners).toEqual(['u1']);
+    });
+    test('no owned contender -> not a league game', () => {
+        const [g] = shapeGames([], ctx, [Object.assign(ph('QF2'), { contenders: [104] })]);
+        expect(g.leagueGame).toBe(false);
+        expect(g.contenderOwners).toEqual([]);
+    });
 });

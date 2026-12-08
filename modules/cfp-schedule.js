@@ -199,6 +199,28 @@ function placeholderGames({ schedule, participants, games, playoffIds } = {}) {
         return labelSide(`${(e && e.bowlName) || slot} winner`);
     };
 
+    // Every team that can still reach a slot: a decided game's winner, a
+    // listed game's two teams, else everyone the slot's feeders can still
+    // send. This is what "My league" / "My teams" filter on, so a semifinal
+    // between two "... winner" labels still shows for a manager whose team
+    // is alive on either side.
+    const slotDef = new Map(SLOTS.map(s => [s.slot, s]));
+    const contendersOf = slot => {
+        const s = slotDef.get(slot);
+        const real = realGameFor(entries.get(slot), games, playoffIds);
+        const w = winnerId(real);
+        if (w != null) return [Number(w)];
+        if (real && real.homeId != null && real.awayId != null) return [Number(real.homeId), Number(real.awayId)];
+        if (s.round === 'quarterfinal') {
+            const fr = frWinner(s.fr);
+            const frIds = fr ? [Number(fr.teamId)]
+                : s.fr.map(seed => bySeed.get(seed)).filter(Boolean).map(p => Number(p.teamId));
+            const bye = bySeed.get(s.bye);
+            return (bye ? [Number(bye.teamId)] : []).concat(frIds);
+        }
+        return s.feeds.reduce((all, f) => all.concat(contendersOf(f)), []);
+    };
+
     const out = [];
     SLOTS.forEach(s => {
         const e = entries.get(s.slot);
@@ -222,7 +244,8 @@ function placeholderGames({ schedule, participants, games, playoffIds } = {}) {
             startDate: e.startDate || null,
             venue: e.venue || null,
             outlet: e.outlet || null,
-            sides
+            sides,
+            contenders: [...new Set(contendersOf(s.slot))]
         });
     });
     return out;
