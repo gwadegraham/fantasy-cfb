@@ -103,3 +103,30 @@ describe('Bowls / Playoffs', () => {
         expect(ids(p)).toEqual([1, 2, 3]);
     });
 });
+
+// Through loadWeek, with the network stubbed: what a real payload does to state.
+describe('loading a slate', () => {
+    function load(p, payload, key) {
+        p.run(`sbApi = function () { return Promise.resolve(${JSON.stringify(payload)}); };
+               scheduleRefresh = function () {};`);
+        return p.run(`loadWeek(${JSON.stringify(key)}, false)`);
+    }
+
+    test('the basketball route (no slate keys) still pages by week number', async () => {
+        const p = page();
+        await load(p, { week: 3, weeks: [{ week: 2, first: 'x', last: 'x' }, { week: 3, first: 'x', last: 'x' }], games: [] }, null);
+        expect(p.run('[sbState.key, sbState.weeks]')).toEqual([3, [2, 3]]);
+        expect(p.doc.getElementById('week-prev').disabled).toBe(false);
+    });
+
+    test('leaving the postseason drops the Bowls / Playoffs choice; a refresh keeps it', async () => {
+        const p = page();
+        const post = { key: 'post', week: null, weeks: WEEKS, games: [] };
+        await load(p, post, 'post');
+        p.run(`sbState.post = 'playoff';`);
+        await load(p, post, 'post');
+        expect(p.run('sbState.post')).toBe('playoff');
+        await load(p, { key: 15, week: 15, weeks: WEEKS, games: [] }, 15);
+        expect(p.run('sbState.post')).toBeNull();
+    });
+});

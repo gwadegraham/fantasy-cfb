@@ -494,4 +494,26 @@ describe('postseason slate', () => {
         expect(res.body.key).toBe('post');
         expect(res.body.games).toEqual([]);
     });
+
+    // No slate named: once the regular season is over, the page opens on the
+    // postseason — not on whichever regular week came last.
+    test('with no slate named, a live postseason is the default', async () => {
+        await Game.deleteMany({});
+        await Game.insertMany([
+            gameDoc({ id: 300, week: 1, startDate: at(-30 * DAY), completed: true,
+                homeId: OSU, homeTeam: 'Ohio State', homeConference: 'Big Ten',
+                awayId: WISC, awayTeam: 'Wisconsin', awayConference: 'Big Ten' }),
+            gameDoc({ id: 903, seasonType: 'postseason', week: 1, startDate: at(-1 * HOUR),
+                notes: 'Valero Alamo Bowl',
+                homeId: BAMA, homeTeam: 'Alabama', homeConference: 'SEC',
+                awayId: TEX, awayTeam: 'Texas', awayConference: 'SEC' }),
+            gameDoc({ id: 904, seasonType: 'postseason', week: 1, startDate: at(5 * DAY),
+                notes: 'College Football Playoff Semifinal',
+                homeId: OSU, homeTeam: 'Ohio State', homeConference: 'Big Ten',
+                awayId: WISC, awayTeam: 'Wisconsin', awayConference: 'Big Ten' })
+        ]);
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}`);
+        expect(res.body.key).toBe('post');
+        expect(res.body.games.map(g => g.id)).toEqual([903, 904]);
+    });
 });
