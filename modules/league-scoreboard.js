@@ -44,13 +44,18 @@ function captainShare(w, t) {
     return base ? w.captainBonus * pos(t) / base : 0;
 }
 
+// `week` null = every week. The postseason slate passes null: scoring files
+// bowl and CFP points under CFBD's postseason week numbers (week 1 for all of
+// it so far), which collide with regular-season week 1. The map is keyed on
+// team AND game id, so reading every entry cannot cross a regular-season score
+// onto a bowl card — each game id belongs to exactly one game.
 function pointsByTeamGame(users, season, week) {
     const out = {};
     (users || []).forEach(u => {
         const s = (u.seasons || []).find(x => Number(x.season) === Number(season));
         if (!s) return;
         (s.weeklyScore || [])
-            .filter(w => Number(w.week) === Number(week))
+            .filter(w => week == null || Number(w.week) === Number(week))
             .forEach(w => {
                 (w.scoreByTeam || []).forEach(t => {
                     if (t.teamId == null || t.gameId == null) return;
@@ -103,6 +108,54 @@ function weekWindows(games) {
         else { if (t < cur.first) cur.first = t; if (t > cur.last) cur.last = t; }
     });
     return [...by.values()].sort((a, b) => a.week - b.week);
+}
+
+// THE POSTSEASON IS ONE SLATE. CFBD numbers every bowl and every CFP round
+// "week 1" (2024: 46 games, 15 Dec - 20 Jan), and even if it ever splits them
+// the page shows a single "Postseason" tab, so the windows collapse into one
+// regardless of week. null when no postseason game is on file yet.
+function postseasonWindow(games) {
+    let first = Infinity, last = -Infinity;
+    (games || []).forEach(g => {
+        const t = Date.parse(g.startDate);
+        if (Number.isNaN(t)) return;
+        if (t < first) first = t;
+        if (t > last) last = t;
+    });
+    return Number.isFinite(first) ? { week: POSTSEASON_KEY, first, last } : null;
+}
+
+// The key the postseason tab goes by, next to the regular weeks' numbers. A
+// string, so it can never collide with a regular week — the postseason's own
+// CFBD week (1) would.
+const POSTSEASON_KEY = 'post';
+
+// Which slate the scoreboard opens on, across both season types: the regular
+// weeks in order, then the postseason as one more window after them. Same rules
+// as the regular season alone (weekState, with the weekend hold), so Army-Navy
+// holds until Monday 07:00 and the page then moves on to the bowls. The whole
+// postseason counts as "live" from its first kickoff to its last, so the page
+// stays on it through the quiet days between rounds.
+function defaultSlate(regularWindows, postWindow, nowMs) {
+    const windows = (regularWindows || []).concat(postWindow ? [postWindow] : []);
+    const key = weekState(windows, nowMs, { hold: true }).week;
+    if (key == null) return null;
+    return key === POSTSEASON_KEY
+        ? { seasonType: 'postseason', week: null }
+        : { seasonType: 'regular', week: key };
+}
+
+// A postseason game is a CFP game or a bowl — the two chips under the
+// Postseason tab. The bracket's game ids decide first (they're the scoring
+// truth, modules/scoring-detectors.js); the notes are the fallback for rounds
+// the stored bracket doesn't list yet. Today's bracket holds only the first
+// round, and CFBD's notes for later rounds all say "College Football Playoff
+// ..." — 2024 and 2025 both match the bracket 11 for 11. null off the
+// postseason.
+function postseasonKind(game, playoffIds) {
+    if (!game || game.seasonType !== 'postseason') return null;
+    if (playoffIds && playoffIds.has(game.id)) return 'playoff';
+    return /playoff/i.test(game.notes || '') ? 'playoff' : 'bowl';
 }
 
 // The scoreboard's own tail, for picking a default week only — deliberately
@@ -407,6 +460,7 @@ function shapeGame(game, ctx) {
         id: game.id,
         week: game.week,
         seasonType: game.seasonType,
+        postseasonKind: postseasonKind(game, ctx.playoffIds),
         startDate: game.startDate,
         startTimeTbd: !!game.startTimeTbd,
         neutralSite: !!game.neutralSite,
@@ -455,5 +509,6 @@ module.exports = {
     pointsByTeamGame, captainShare, ownersByTeam, weekWindows, defaultWeek, weekState, holdUntil,
     gameState, conferenceList, conferenceLabel, fbsConferenceNames, weekRangeOf,
     recordsByTeam, spreadSideOf, weekList, shapeGame, shapeGames, initialsOf, hasPossession,
+    postseasonWindow, defaultSlate, postseasonKind, POSTSEASON_KEY,
     CONFERENCE_ABBR, WEEK_TAIL_MS, MAX_GAME_MS
 };

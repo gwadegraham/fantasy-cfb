@@ -6,7 +6,7 @@
    explicitly. Without this the 99-card grid collapses to one 300px column. */
 .sb-head,
 .sb-weeks,
-.sb-filters,
+.sb-filter-bar,
 #scoreboard-content {
     width: 100%;
     max-width: 1400px;
@@ -223,14 +223,7 @@
    all the way back up to change a filter.
    z-index sits under the navbar's 50 and over the cards' stacking context,
    which `body > *` gives a z-index of 1. */
-.sb-filters {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 8px 16px 12px;
-    scrollbar-width: none;
+.sb-filter-bar {
     position: sticky;
     /* Below the week strip where that is on screen; --sb-weeks-h is 0 on a
        phone, where the strip is not rendered. */
@@ -244,8 +237,48 @@
        and is not. */
     box-shadow: 0 -6px 0 0 var(--cc-bg);
 }
-.sb-filters::-webkit-scrollbar {
+.sb-filters,
+.sb-post-filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 8px 16px 12px;
+    scrollbar-width: none;
+}
+.sb-filters::-webkit-scrollbar,
+.sb-post-filters::-webkit-scrollbar {
     display: none;
+}
+/* The postseason row sits directly under the Postseason tab and scopes the
+   slate before the chips below it filter, so it reads as a pair of tabs —
+   underlined, not pills — to keep the two rows from looking like one group. */
+.sb-post-filters {
+    gap: 4px;
+    padding: 4px 16px 0;
+}
+.sb-post-filters[hidden] {
+    display: none;
+}
+.sb-post-chip {
+    white-space: nowrap;
+    flex-shrink: 0;
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--cc-muted-bright);
+    padding: 8px 14px 6px;
+    font-size: 14px;
+    font-weight: 500;
+    min-height: 40px;
+}
+.sb-post-chip:hover {
+    color: var(--cc-text);
+}
+.sb-post-chip.is-active {
+    color: var(--cc-text);
+    border-bottom-color: var(--cc-accent);
 }
 .sb-chip {
     white-space: nowrap;

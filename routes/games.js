@@ -25,8 +25,9 @@ const cfbEspnLive = require('../modules/cfb-espn-live');
 const {
     ownersByTeam, pointsByTeamGame, weekWindows, defaultWeek, weekState,
     conferenceList, fbsConferenceNames, weekRangeOf, weekList, recordsByTeam,
-    shapeGames
+    shapeGames, postseasonWindow, defaultSlate, POSTSEASON_KEY
 } = require('../modules/league-scoreboard');
+const CfpBracket = require('../models/cfpBracket');
 
 // Configure API key authorization: ApiKeyAuth
 const CFBD_API_KEY = process.env.CFBD_API_KEY;
@@ -582,34 +583,50 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
         if (!Number.isFinite(season)) {
             return res.status(400).json({ message: 'Invalid season' });
         }
-        const seasonType = req.query.seasonType === 'postseason' ? 'postseason' : 'regular';
+        let seasonType = req.query.seasonType === 'postseason' ? 'postseason' : 'regular';
         const liveOnly = req.query.live === '1' || req.query.live === 'true';
         const nowMs = Date.now();
 
-        // Week windows drive both the week picker and the default week. Skipped
-        // when the caller already named a week AND only wants the live rows —
+        // Week windows drive both the week picker and the default slate. Skipped
+        // when the caller already named its slate AND only wants the live rows —
         // the refresh loop shouldn't re-read the season's start dates every 30s.
-        let windows = null;
+        //
+        // The postseason is ONE slate (see postseasonWindow): it is named by
+        // ?seasonType=postseason alone, and any week in the path is ignored.
+        // With neither, the slate is picked across both season types, so the
+        // page moves on to the bowls once Army-Navy's weekend is over.
+        let regularWindows = null;
+        let postWindow = null;
         let week = req.params.week != null ? Number(req.params.week) : NaN;
-        if (!Number.isFinite(week) || !liveOnly) {
+        const named = seasonType === 'postseason' || Number.isFinite(week);
+        if (!named || !liveOnly) {
             const weekRows = await Game.find(
-                { season, seasonType },
-                { week: 1, startDate: 1, _id: 0 }
+                { season },
+                { week: 1, startDate: 1, seasonType: 1, _id: 0 }
             ).lean();
-            windows = weekWindows(weekRows);
-            if (!Number.isFinite(week)) week = defaultWeek(windows, nowMs, { hold: true });
+            regularWindows = weekWindows(weekRows.filter(g => g.seasonType === 'regular'));
+            postWindow = postseasonWindow(weekRows.filter(g => g.seasonType === 'postseason'));
+            if (!named) {
+                const slate = defaultSlate(regularWindows, postWindow, nowMs);
+                if (slate) { seasonType = slate.seasonType; week = slate.week; }
+            }
         }
+        const isPost = seasonType === 'postseason';
 
-        if (week == null || !Number.isFinite(week)) {
+        if (!isPost && (week == null || !Number.isFinite(week))) {
             return res.json({
-                league, season, seasonType, week: null,
+                league, season, seasonType, week: null, key: null,
                 weeks: [], conferences: [], games: [], liveCount: 0
             });
         }
 
-        const [games, users] = await Promise.all([
+        // Every postseason game, whatever CFBD week it carries; one regular week
+        // otherwise. The bracket comes along on the postseason only, to tell a
+        // CFP game from a bowl (postseasonKind).
+        const gameQuery = isPost ? { season, seasonType } : { season, seasonType, week };
+        const [games, users, bracket] = await Promise.all([
             Game.find(
-                { season, seasonType, week },
+                gameQuery,
                 {
                     id: 1, week: 1, seasonType: 1, startDate: 1, startTimeTbd: 1,
                     completed: 1, neutralSite: 1, period: 1, clock: 1, possession: 1,
@@ -620,11 +637,11 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
                 }
             ).lean(),
             franchiseRepo.byLeagueAndSeason(league, season,
-                { fields: ['firstName', 'lastName', 'color', 'avatarUrl', 'seasons'] })
+                { fields: ['firstName', 'lastName', 'color', 'avatarUrl', 'seasons'] }),
+            isPost ? CfpBracket.findOne({ season }, { 'games.gameId': 1, _id: 0 }).lean() : null
         ]);
-
         const owners = ownersByTeam(users, season);
-        const points = pointsByTeamGame(users, season, week);
+        const points = pointsByTeamGame(users, season, isPost ? null : week);
 
         // Logos and abbreviations for everyone on the slate. One read of ~130
         // unique teams rather than the two-per-game the Game docs would imply.
@@ -632,8 +649,11 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
         const [teamDocs, ranking, lines, recordDocs] = await Promise.all([
             Team.find({ id: { $in: teamIds } },
                 { id: 1, abbreviation: 1, logos: 1, conference: 1, classification: 1, _id: 0 }).lean(),
-            latestRanking(season, seasonType, week),
-            BettingLine.find({ season, seasonType, week: week }, { id: 1, lines: 1, _id: 0 }).lean(),
+            // 99 = "the newest postseason poll there is", which falls back to the
+            // final regular one until a postseason poll exists.
+            latestRanking(season, seasonType, isPost ? 99 : week),
+            BettingLine.find(isPost ? { season, seasonType } : { season, seasonType, week },
+                { id: 1, lines: 1, _id: 0 }).lean(),
             Record.find({ year: season, teamId: { $in: teamIds } },
                 { teamId: 1, total: 1, _id: 0 }).lean()
         ]);
@@ -661,16 +681,25 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
 
         const ctx = {
             owners, points, teams, ranks, lines: lineMap, nowMs,
-            records: recordsByTeam(recordDocs)
+            records: recordsByTeam(recordDocs),
+            playoffIds: new Set(((bracket && bracket.games) || []).map(g => g.gameId))
         };
         let shaped = shapeGames(games, ctx);
         const liveCount = shaped.filter(g => g.state === 'live').length;
         if (liveOnly) shaped = shaped.filter(g => g.state === 'live');
 
+        // `key` names the slate the client is on, and each entry of `weeks`
+        // carries one: a regular week's number, or POSTSEASON_KEY. The week
+        // number alone can't do it — the postseason is CFBD week 1 too.
+        const windows = regularWindows ? regularWindows.concat(postWindow ? [postWindow] : []) : null;
+        const key = isPost ? POSTSEASON_KEY : week;
         res.json({
-            league, season, seasonType, week,
-            weeks: windows ? weekList(windows) : undefined,
-            weekRange: windows ? weekRangeOf(windows, week) : undefined,
+            league, season, seasonType, week: isPost ? null : week, key,
+            weeks: windows ? weekList(windows).map(w => Object.assign(w, {
+                key: w.week,
+                seasonType: w.week === POSTSEASON_KEY ? 'postseason' : 'regular'
+            })) : undefined,
+            weekRange: windows ? weekRangeOf(windows, key) : undefined,
             conferences: liveOnly ? undefined : conferenceList(games, fbsConferenceNames(teamDocs)),
             liveCount,
             games: shaped

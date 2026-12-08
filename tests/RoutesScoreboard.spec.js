@@ -14,6 +14,7 @@ const Team = require('../models/team');
 const Ranking = require('../models/ranking');
 const BettingLine = require('../models/bettingLine');
 const Record = require('../models/record');
+const CfpBracket = require('../models/cfpBracket');
 const gamesRouter = require('../routes/games');
 
 const SEASON = 2026;
@@ -148,7 +149,7 @@ describe('week resolution', () => {
     test('every week in the list carries its own dates', async () => {
         const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}/2`);
         const w2 = res.body.weeks.find(w => w.week === 2);
-        expect(w2).toEqual({ week: 2, first: W2_FINAL, last: W2_LIVE });
+        expect(w2).toEqual({ week: 2, key: 2, seasonType: 'regular', first: W2_FINAL, last: W2_LIVE });
         expect(res.body.weeks.every(w => w.first && w.last)).toBe(true);
     });
 
@@ -411,5 +412,86 @@ describe('postseason', () => {
         const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}/1?seasonType=postseason`);
         expect(res.body.games.map(g => g.id)).toEqual([900]);
         expect(res.body.seasonType).toBe('postseason');
+    });
+});
+
+// The postseason is one slate behind one "Postseason" tab: CFBD numbers every
+// bowl and CFP round week 1, which collides with regular week 1.
+describe('postseason slate', () => {
+    const POST_A = at(10 * DAY), POST_B = at(24 * DAY);
+
+    async function seedPost() {
+        await Game.insertMany([
+            // In the stored bracket: a playoff game by id, whatever its notes say.
+            gameDoc({ id: 900, seasonType: 'postseason', week: 1, startDate: POST_A,
+                notes: 'Some Renamed Game', neutralSite: false,
+                homeId: OSU, homeTeam: 'Ohio State', homeConference: 'Big Ten',
+                awayId: TEX, awayTeam: 'Texas', awayConference: 'SEC' }),
+            // Not in the bracket yet: playoff by its notes.
+            gameDoc({ id: 901, seasonType: 'postseason', week: 1, startDate: POST_B,
+                notes: 'College Football Playoff Quarterfinal at the Rose Bowl',
+                homeId: BAMA, homeTeam: 'Alabama', homeConference: 'SEC',
+                awayId: WISC, awayTeam: 'Wisconsin', awayConference: 'Big Ten' }),
+            // A different CFBD week number must not split the slate.
+            gameDoc({ id: 902, seasonType: 'postseason', week: 2, startDate: POST_A,
+                notes: 'Valero Alamo Bowl',
+                homeId: WISC, homeTeam: 'Wisconsin', homeConference: 'Big Ten',
+                awayId: TEX, awayTeam: 'Texas', awayConference: 'SEC' })
+        ]);
+        await CfpBracket.create({
+            season: SEASON, format: 'twelve_team_2026', teamCount: 12, status: 'selected',
+            participants: [], retrievedAt: new Date(),
+            games: [{ gameId: 900, round: 'first_round', teams: [] }]
+        });
+    }
+
+    test('?seasonType=postseason returns every postseason game, each tagged bowl or playoff', async () => {
+        await seedPost();
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}?seasonType=postseason`);
+        expect(res.status).toBe(200);
+        expect(res.body.seasonType).toBe('postseason');
+        expect(res.body.key).toBe('post');
+        expect(res.body.week).toBeNull();
+        const kinds = Object.fromEntries(res.body.games.map(g => [g.id, g.postseasonKind]));
+        expect(kinds).toEqual({ 900: 'playoff', 901: 'playoff', 902: 'bowl' });
+    });
+
+    test('the week list ends with one postseason entry spanning the whole postseason', async () => {
+        await seedPost();
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}/2`);
+        expect(res.body.weeks.map(w => w.key)).toEqual([1, 2, 3, 'post']);
+        const post = res.body.weeks[3];
+        expect(post).toEqual({ week: 'post', key: 'post', seasonType: 'postseason', first: POST_A, last: POST_B });
+    });
+
+    test('no postseason entry until a postseason game is on file', async () => {
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}/2`);
+        expect(res.body.weeks.map(w => w.key)).toEqual([1, 2, 3]);
+    });
+
+    test('regular games carry no postseason kind', async () => {
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}/2`);
+        expect(res.body.games.every(g => g.postseasonKind === null)).toBe(true);
+    });
+
+    // Postseason points are filed under CFBD week 1 too; the bowl card must
+    // still find them.
+    test('a postseason card shows its fantasy points', async () => {
+        await seedPost();
+        await User.updateOne({ league: LEAGUE }, { $push: { 'seasons.0.weeklyScore': {
+            week: 1, score: 25, scoreByTeam: [{ team: 'Ohio State', teamId: OSU, gameId: 900, score: 25 }]
+        } } });
+        await mirrorUsers();
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}?seasonType=postseason`);
+        const g = res.body.games.find(x => x.id === 900);
+        expect(g.home.owner.points).toBe(25);
+    });
+
+    test('live mode on the postseason needs no week', async () => {
+        await seedPost();
+        const res = await get(`/games/scoreboard/${LEAGUE}/${SEASON}?seasonType=postseason&live=1`);
+        expect(res.status).toBe(200);
+        expect(res.body.key).toBe('post');
+        expect(res.body.games).toEqual([]);
     });
 });

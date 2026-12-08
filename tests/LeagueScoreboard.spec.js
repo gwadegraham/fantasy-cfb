@@ -4,6 +4,7 @@
 
 const {
     pointsByTeamGame, ownersByTeam, weekWindows, defaultWeek, weekState, holdUntil,
+    postseasonWindow, defaultSlate, postseasonKind,
     gameState, conferenceList, conferenceLabel, fbsConferenceNames, weekRangeOf,
     weekList, recordsByTeam, spreadSideOf, shapeGames, initialsOf,
     WEEK_TAIL_MS, MAX_GAME_MS
@@ -558,5 +559,65 @@ describe('weekList', () => {
 
     test('no windows is an empty list, not a throw', () => {
         expect(weekList(null)).toEqual([]);
+    });
+});
+
+// The 2026 calendar: Army-Navy alone on Sat 12 Dec, the first bowl Tue 15 Dec,
+// the title game 25 Jan.
+describe('defaultSlate — regular weeks, then the postseason', () => {
+    const t = (iso) => Date.parse(iso);
+    const regular = [
+        { week: 14, first: t('2026-12-04T23:00:00Z'), last: t('2026-12-06T01:00:00Z') },
+        { week: 15, first: t('2026-12-12T20:00:00Z'), last: t('2026-12-12T20:00:00Z') }
+    ];
+    const post = postseasonWindow([
+        { startDate: '2026-12-15T22:30:00Z' }, { startDate: '2027-01-26T00:30:00Z' }, { startDate: 'not a date' }
+    ]);
+
+    test('the postseason collapses to one window over every game', () => {
+        expect(post).toEqual({ week: 'post', first: t('2026-12-15T22:30:00Z'), last: t('2027-01-26T00:30:00Z') });
+        expect(postseasonWindow([])).toBeNull();
+    });
+
+    test('Army-Navy week holds through Sunday', () => {
+        expect(defaultSlate(regular, post, t('2026-12-13T18:00:00Z'))).toEqual({ seasonType: 'regular', week: 15 });
+    });
+
+    test('Monday after Army-Navy opens on the postseason', () => {
+        expect(defaultSlate(regular, post, t('2026-12-14T15:00:00Z'))).toEqual({ seasonType: 'postseason', week: null });
+    });
+
+    test('a quiet day between CFP rounds stays on the postseason', () => {
+        expect(defaultSlate(regular, post, t('2027-01-05T18:00:00Z'))).toEqual({ seasonType: 'postseason', week: null });
+    });
+
+    test('mid-season is still the regular week', () => {
+        expect(defaultSlate(regular, post, t('2026-12-05T20:00:00Z'))).toEqual({ seasonType: 'regular', week: 14 });
+    });
+
+    test('with no postseason on file, the last regular week', () => {
+        expect(defaultSlate(regular, null, t('2026-12-20T18:00:00Z'))).toEqual({ seasonType: 'regular', week: 15 });
+    });
+
+    test('nothing on file at all', () => {
+        expect(defaultSlate([], null, Date.now())).toBeNull();
+    });
+});
+
+describe('postseasonKind', () => {
+    const ids = new Set([401874295]);
+    test('the bracket game id decides first', () => {
+        expect(postseasonKind({ id: 401874295, seasonType: 'postseason', notes: 'Renamed' }, ids)).toBe('playoff');
+    });
+    test('notes cover rounds the bracket does not list yet', () => {
+        expect(postseasonKind({ id: 1, seasonType: 'postseason',
+            notes: 'College Football Playoff Semifinal at the Capital One Orange Bowl' }, ids)).toBe('playoff');
+    });
+    test('everything else in the postseason is a bowl', () => {
+        expect(postseasonKind({ id: 2, seasonType: 'postseason', notes: 'Valero Alamo Bowl' }, ids)).toBe('bowl');
+        expect(postseasonKind({ id: 3, seasonType: 'postseason', notes: null }, undefined)).toBe('bowl');
+    });
+    test('a regular-season game has no kind', () => {
+        expect(postseasonKind({ id: 4, seasonType: 'regular', notes: 'College Football Playoff' }, ids)).toBeNull();
     });
 });

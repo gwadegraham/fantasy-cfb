@@ -78,6 +78,15 @@
 
     <div class="sb-weeks" id="week-strip" role="group" aria-label="Week"></div>
 
+    <!-- Both filter rows pin together, so the wrapper is the sticky one. -->
+    <div class="sb-filter-bar">
+    <!-- Postseason only: which half of the bowl season to show. Toggles, not a
+         single choice — neither lit is the whole postseason. Hidden on every
+         regular week (scoreboard.js renderPostFilter). -->
+    <div class="sb-post-filters" role="group" aria-label="Postseason games" hidden>
+        <button type="button" class="sb-post-chip" data-post="bowl" aria-pressed="false">Bowls</button>
+        <button type="button" class="sb-post-chip" data-post="playoff" aria-pressed="false">Playoffs</button>
+    </div>
     <!-- One row that scrolls sideways rather than wrapping: wrapping cost a
          whole extra line on every phone, and the chips are the one control
          people reach for mid-slate. -->
@@ -90,6 +99,7 @@
         <select class="sb-conf" id="conf-filter" aria-label="Conference">
             <option value="">Conference</option>
         </select>
+    </div>
     </div>
 
     <div id="scoreboard-content">
