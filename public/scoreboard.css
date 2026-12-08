@@ -251,36 +251,17 @@
 .sb-post-filters::-webkit-scrollbar {
     display: none;
 }
-/* The postseason row sits directly under the Postseason tab and scopes the
-   slate before the chips below it filter, so it reads as a pair of tabs —
-   underlined, not pills — to keep the two rows from looking like one group. */
+/* The postseason row sits directly under the Postseason tab, above the
+   usual chips. Same pills as the chips below it; no bottom padding so the two
+   rows sit one chip-gap apart. */
 .sb-post-filters {
-    gap: 4px;
-    padding: 4px 16px 0;
+    padding: 8px 16px 0;
 }
 .sb-post-filters[hidden] {
     display: none;
 }
+.sb-chip,
 .sb-post-chip {
-    white-space: nowrap;
-    flex-shrink: 0;
-    background: none;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    color: var(--cc-muted-bright);
-    padding: 8px 14px 6px;
-    font-size: 14px;
-    font-weight: 500;
-    min-height: 40px;
-}
-.sb-post-chip:hover {
-    color: var(--cc-text);
-}
-.sb-post-chip.is-active {
-    color: var(--cc-text);
-    border-bottom-color: var(--cc-accent);
-}
-.sb-chip {
     white-space: nowrap;
     flex-shrink: 0;
     background: var(--cc-surface);
@@ -290,11 +271,13 @@
     padding: 6px 14px;
     font-size: 13px;
 }
-.sb-chip:hover {
+.sb-chip:hover,
+.sb-post-chip:hover {
     background: var(--cc-surface-3);
     color: var(--cc-text);
 }
-.sb-chip.is-active {
+.sb-chip.is-active,
+.sb-post-chip.is-active {
     background: var(--cc-accent);
     border-color: var(--cc-accent);
     color: #fff;
