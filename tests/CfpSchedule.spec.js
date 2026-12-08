@@ -228,6 +228,15 @@ describe('placeholderGames', () => {
             const sf1 = placeholderGames({ schedule, participants, games: [qf] }).find(p => p.slot === 'SF1');
             expect(sf1.contenders.sort()).toEqual([101, 104, 105, 112]);
         });
+        test('a played quarterfinal with no schedule row still drops its loser', () => {
+            // Only SF1 + CH entered; CFBD lists QF1 (1 v 9) and QF2 (4 v 5), both final.
+            const sched = { slots: [{ slot: 'SF1', bowlName: 'Orange Bowl' }, { slot: 'CH', bowlName: 'National Championship' }] };
+            const qf1 = post({ id: 61, notes: 'College Football Playoff Quarterfinal', homeId: 101, awayId: 109, completed: true, homePoints: 10, awayPoints: 20 });
+            const qf2 = post({ id: 62, notes: 'College Football Playoff Quarterfinal', homeId: 104, awayId: 105, completed: true, homePoints: 30, awayPoints: 20 });
+            const out = placeholderGames({ schedule: sched, participants, games: [qf1, qf2] });
+            expect(out.find(p => p.slot === 'SF1').contenders.sort()).toEqual([104, 109]);
+            expect(out.find(p => p.slot === 'CH').contenders).not.toContain(101);
+        });
         test('a listed, unplayed quarterfinal sends its two teams on', () => {
             const qf = post({ id: 60, notes: 'College Football Playoff Quarterfinal at the Chick-fil-A Peach Bowl',
                 homeId: 101, awayId: 109 });
