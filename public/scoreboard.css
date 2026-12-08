@@ -237,8 +237,7 @@
        and is not. */
     box-shadow: 0 -6px 0 0 var(--cc-bg);
 }
-.sb-filters,
-.sb-post-filters {
+.sb-filters {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -247,15 +246,23 @@
     padding: 8px 16px 12px;
     scrollbar-width: none;
 }
-.sb-filters::-webkit-scrollbar,
-.sb-post-filters::-webkit-scrollbar {
+.sb-filters::-webkit-scrollbar {
     display: none;
 }
-/* The postseason row sits directly under the Postseason tab, above the
-   usual chips. Same pills as the chips below it; no bottom padding so the two
-   rows sit one chip-gap apart. */
+/* Bowls / Playoffs sit at the front of the chip row on the Postseason tab.
+   display:contents lets the wrapper hide both at once while the pills lay out
+   as the row's own flex items; a thin rule after them separates the toggles
+   from the single-choice chips. */
 .sb-post-filters {
-    padding: 8px 16px 0;
+    display: contents;
+}
+.sb-post-filters::after {
+    content: '';
+    flex-shrink: 0;
+    width: 1px;
+    align-self: stretch;
+    margin: 4px 2px;
+    background: var(--cc-border);
 }
 .sb-post-filters[hidden] {
     display: none;
