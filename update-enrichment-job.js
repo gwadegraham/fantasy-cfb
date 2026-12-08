@@ -7,7 +7,7 @@ const { remoteSeason } = require('./modules/remote-season');
 const { startRun, finishRun } = require('./modules/job-logger');
 const { sendJobEmail, emailOnSuccess } = require('./modules/job-mailer');
 const { getCalendar } = require('./modules/cfbd-calendar');
-const { resolveCurrentWeek } = require('./modules/score-update');
+const { resolveCurrentWeek, bracketWindowOpen } = require('./modules/score-update');
 
 // Pulls opponent-agnostic CFBD data onto each team's season, plus the full
 // season schedule and broadcast outlets onto games. Every run pulls all 5 team
@@ -52,8 +52,9 @@ async function run(opts = {}) {
 
     // Resolve the current CFBD week so SP+ snapshots and pregame WP are tagged.
     let currentWeek = null;
+    let calendar = null;
     try {
-        const calendar = await getCalendar(season);
+        calendar = await getCalendar(season);
         const resolved = resolveCurrentWeek(calendar, new Date());
         if (resolved && !resolved.skip) currentWeek = resolved.week;
     } catch (e) {
@@ -75,6 +76,15 @@ async function run(opts = {}) {
         // until ~12 days out, so without this every game more than a week away
         // keeps its preseason placeholder date and advertises the wrong day.
         results.schedule = await post(`/games/${season}/schedule`);
+
+        // The bowl and CFP games too, from two weeks before the postseason
+        // through its last game (1 CFBD call). Without it they only enter the
+        // games collection when the scoring jobs reach the postseason week, so
+        // the media pass below had no row to put a broadcast on, and the CFP
+        // bracket showed every first-round game with no date or TV (Dec 2026).
+        if (bracketWindowOpen(calendar, new Date())) {
+            results.postSchedule = await post(`/games/${season}/schedule`, { seasonType: 'postseason' });
+        }
 
         results.media = await post(`/games/${season}/media`);
 
@@ -115,6 +125,12 @@ async function run(opts = {}) {
             throw new Error(coreLeg.map(r => `${r.path} -> ${r.status}`
                 + (r.body && r.body.message ? ` (${r.body.message})` : '')).join('; '));
         }
+        // The postseason schedule is a nice-to-have: scoring pulls those games
+        // itself on game day, so a miss here is a missing date/TV line, not
+        // missing points.
+        if (results.postSchedule && !OK[results.postSchedule.status]) {
+            console.log(`[${JOB_NAME}] postseason schedule warning:`, results.postSchedule.body.message || results.postSchedule.status);
+        }
         // Pregame WP / weather failures are non-fatal — log but don't fail.
         if (results.pregameWP && results.pregameWP.status !== 200) {
             console.log(`[${JOB_NAME}] pregame WP warning:`, results.pregameWP.body.message || results.pregameWP.status);
@@ -125,6 +141,8 @@ async function run(opts = {}) {
 
         const schedUpdated = results.schedule ? (results.schedule.body.updated || 0) : 0;
         const schedCreated = results.schedule ? (results.schedule.body.created || 0) : 0;
+        const postCount = results.postSchedule && OK[results.postSchedule.status]
+            ? (results.postSchedule.body.created || 0) + (results.postSchedule.body.updated || 0) : 0;
         const wpUpdated = results.pregameWP ? (results.pregameWP.body.updated || 0) : 0;
         const wxUpdated = results.weather ? (results.weather.body.updated || 0) : 0;
         const psIngested = results.playerStats ? (results.playerStats.body.ingested || 0) : 0;
@@ -134,6 +152,7 @@ async function run(opts = {}) {
         const secs = Math.round((Date.now() - startMs) / 1000);
         const summary = `${results.teams.body.updated} teams enriched · `
             + `${schedUpdated + schedCreated} games rescheduled (${schedCreated} new) · `
+            + (postCount ? `${postCount} postseason games scheduled · ` : '')
             + `${results.media.body.updated} games given media`
             + (wpUpdated ? ` · ${wpUpdated} games given pregame WP` : '')
             + (wxUpdated ? ` · ${wxUpdated} games given weather` : '')
