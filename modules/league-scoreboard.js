@@ -117,7 +117,10 @@ function weekWindows(games) {
 function postseasonWindow(games) {
     let first = Infinity, last = -Infinity;
     (games || []).forEach(g => {
-        const t = Date.parse(g.startDate);
+        // A Game row's startDate is a string; a hand-entered CFP kickoff
+        // (models/cfpSchedule.js) is a Date, which Date.parse would cut to the
+        // second.
+        const t = g.startDate instanceof Date ? g.startDate.getTime() : Date.parse(g.startDate);
         if (Number.isNaN(t)) return;
         if (t < first) first = t;
         if (t > last) last = t;
@@ -492,23 +495,98 @@ function shapeGame(game, ctx) {
     };
 }
 
+// A CFP game that is scheduled but not yet listed by CFBD (modules/cfp-schedule.js
+// placeholderGames), shaped like a game card. Always "pre": it has no score and
+// no game page to open, so `placeholder` tells the client not to link it. A
+// side is either a known team — drawn like any other, owner badge included —
+// or a label for the game that decides it ("BYU / Indiana winner").
+function placeholderSide(side, ctx) {
+    if (!side || side.teamId == null) {
+        return {
+            id: null, team: (side && side.label) || 'TBD', tbd: true, conference: null, abbr: null,
+            logo: null, rank: null, record: null, line: null, points: null, possession: false, owner: null
+        };
+    }
+    const id = side.teamId;
+    const meta = ctx.teams[id] || {};
+    const owner = ctx.owners[id] || null;
+    return {
+        id,
+        team: side.school,
+        conference: meta.conference || null,
+        abbr: meta.abbr || null,
+        logo: meta.logo || null,
+        rank: ctx.ranks[side.school] || null,
+        record: ctx.records[id] || null,
+        line: null,
+        points: null,
+        possession: false,
+        owner: owner ? {
+            userId: owner.userId,
+            name: owner.name,
+            firstName: owner.firstName,
+            franchise: owner.franchise,
+            color: owner.color,
+            avatarUrl: owner.avatarUrl,
+            initials: owner.initials,
+            points: null
+        } : null
+    };
+}
+
+function shapePlaceholder(p, ctx) {
+    const away = placeholderSide(p.sides[0], ctx);
+    const home = placeholderSide(p.sides[1], ctx);
+    return {
+        id: `cfp-${p.slot}`,
+        placeholder: true,
+        slot: p.slot,
+        week: null,
+        seasonType: 'postseason',
+        postseasonKind: 'playoff',
+        startDate: p.startDate,
+        startTimeTbd: false,
+        neutralSite: true,
+        state: 'pre',
+        period: null,
+        clock: null,
+        situation: null,
+        outlet: p.outlet || null,
+        weather: null,
+        // "CFP Quarterfinal · Fiesta Bowl"; the title game's bowl name is
+        // already in its round label, so it isn't said twice.
+        notes: (p.bowlName && !String(p.roundLabel || '').toLowerCase().includes(p.bowlName.toLowerCase())
+            ? [p.roundLabel, p.bowlName] : [p.roundLabel]).filter(Boolean).join(' · '),
+        venue: p.venue || null,
+        home,
+        away,
+        spread: null,
+        overUnder: null,
+        ranked: !!(home.rank || away.rank),
+        leagueGame: !!(home.owner || away.owner)
+    };
+}
+
 // The slate, kickoff-ordered. Ties broken by game id so two servers rendering
 // the same slate can't disagree on row order (an unstable sort would make the
 // client's diff-and-patch refresh reshuffle rows that didn't change).
-function shapeGames(games, ctx) {
+function shapeGames(games, ctx, placeholders) {
     return (games || [])
         .map(g => shapeGame(g, ctx))
+        .concat((placeholders || []).map(p => shapePlaceholder(p, ctx)))
         .sort((a, b) => {
             const ta = Date.parse(a.startDate) || 0;
             const tb = Date.parse(b.startDate) || 0;
-            return ta - tb || a.id - b.id;
+            // A placeholder's id is a string ("cfp-QF1"), where subtraction is
+            // NaN; those ties fall to a string compare.
+            return ta - tb || (a.id - b.id) || String(a.id).localeCompare(String(b.id));
         });
 }
 
 module.exports = {
     pointsByTeamGame, captainShare, ownersByTeam, weekWindows, defaultWeek, weekState, holdUntil,
     gameState, conferenceList, conferenceLabel, fbsConferenceNames, weekRangeOf,
-    recordsByTeam, spreadSideOf, weekList, shapeGame, shapeGames, initialsOf, hasPossession,
+    recordsByTeam, spreadSideOf, weekList, shapeGame, shapeGames, shapePlaceholder, initialsOf, hasPossession,
     postseasonWindow, defaultSlate, postseasonKind, POSTSEASON_KEY,
     CONFERENCE_ABBR, WEEK_TAIL_MS, MAX_GAME_MS
 };

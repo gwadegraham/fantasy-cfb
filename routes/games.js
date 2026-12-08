@@ -28,6 +28,8 @@ const {
     shapeGames, postseasonWindow, defaultSlate, POSTSEASON_KEY
 } = require('../modules/league-scoreboard');
 const CfpBracket = require('../models/cfpBracket');
+const CfpSchedule = require('../models/cfpSchedule');
+const { placeholderGames } = require('../modules/cfp-schedule');
 
 // Configure API key authorization: ApiKeyAuth
 const CFBD_API_KEY = process.env.CFBD_API_KEY;
@@ -597,15 +599,26 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
         // page moves on to the bowls once Army-Navy's weekend is over.
         let regularWindows = null;
         let postWindow = null;
+        let schedule = null;
         let week = req.params.week != null ? Number(req.params.week) : NaN;
         const named = seasonType === 'postseason' || Number.isFinite(week);
         if (!named || !liveOnly) {
-            const weekRows = await Game.find(
-                { season },
-                { week: 1, startDate: 1, seasonType: 1, _id: 0 }
-            ).lean();
+            const [weekRows, sched] = await Promise.all([
+                Game.find(
+                    { season },
+                    { week: 1, startDate: 1, seasonType: 1, _id: 0 }
+                ).lean(),
+                CfpSchedule.findOne({ season }, { slots: 1, _id: 0 }).lean()
+            ]);
+            schedule = sched;
             regularWindows = weekWindows(weekRows.filter(g => g.seasonType === 'regular'));
-            postWindow = postseasonWindow(weekRows.filter(g => g.seasonType === 'postseason'));
+            // The hand-entered CFP kickoffs count toward the postseason's dates:
+            // CFBD lists only the first round at first, and without these the
+            // tab read "Dec 15 – Jan 2" and the slate ended before the title game.
+            const scheduled = ((schedule && schedule.slots) || [])
+                .filter(e => e.startDate).map(e => ({ startDate: e.startDate }));
+            postWindow = postseasonWindow(
+                weekRows.filter(g => g.seasonType === 'postseason').concat(scheduled));
             if (!named) {
                 const slate = defaultSlate(regularWindows, postWindow, nowMs);
                 if (slate) { seasonType = slate.seasonType; week = slate.week; }
@@ -638,14 +651,28 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
             ).lean(),
             franchiseRepo.byLeagueAndSeason(league, season,
                 { fields: ['firstName', 'lastName', 'color', 'avatarUrl', 'seasons'] }),
-            isPost ? CfpBracket.findOne({ season }, { 'games.gameId': 1, _id: 0 }).lean() : null
+            isPost ? CfpBracket.findOne({ season }, {
+                'games.gameId': 1, 'participants.teamId': 1, 'participants.seed': 1,
+                'participants.school': 1, _id: 0
+            }).lean() : null
         ]);
+        const playoffIds = new Set(((bracket && bracket.games) || []).map(g => g.gameId));
+        // The CFP games CFBD hasn't listed yet, from the hand-entered schedule.
+        // Full loads only: a placeholder is never live, so the live poll has no
+        // use for it.
+        // A slot saved without a kickoff yet has no place on a day-by-day
+        // slate (it sorted above every December bowl); the bracket page still
+        // shows its bowl.
+        const placeholders = isPost && !liveOnly ? placeholderGames({
+            schedule, participants: bracket && bracket.participants, games, playoffIds
+        }).filter(p => p.startDate) : [];
         const owners = ownersByTeam(users, season);
         const points = pointsByTeamGame(users, season, isPost ? null : week);
 
         // Logos and abbreviations for everyone on the slate. One read of ~130
         // unique teams rather than the two-per-game the Game docs would imply.
-        const teamIds = [...new Set(games.flatMap(g => [g.homeId, g.awayId]))];
+        const teamIds = [...new Set(games.flatMap(g => [g.homeId, g.awayId])
+            .concat(placeholders.flatMap(p => p.sides.map(x => x.teamId)).filter(id => id != null)))];
         const [teamDocs, ranking, lines, recordDocs] = await Promise.all([
             Team.find({ id: { $in: teamIds } },
                 { id: 1, abbreviation: 1, logos: 1, conference: 1, classification: 1, _id: 0 }).lean(),
@@ -660,7 +687,7 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
 
         const teams = {};
         teamDocs.forEach(t => {
-            teams[t.id] = { abbr: t.abbreviation || null, logo: pickLogo(t.logos) || null };
+            teams[t.id] = { abbr: t.abbreviation || null, logo: pickLogo(t.logos) || null, conference: t.conference || null };
         });
 
         const ranks = {};
@@ -682,9 +709,9 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
         const ctx = {
             owners, points, teams, ranks, lines: lineMap, nowMs,
             records: recordsByTeam(recordDocs),
-            playoffIds: new Set(((bracket && bracket.games) || []).map(g => g.gameId))
+            playoffIds
         };
-        let shaped = shapeGames(games, ctx);
+        let shaped = shapeGames(games, ctx, placeholders);
         const liveCount = shaped.filter(g => g.state === 'live').length;
         if (liveOnly) shaped = shaped.filter(g => g.state === 'live');
 

@@ -420,6 +420,29 @@
     overflow-wrap: anywhere;
 }
 
+/* A scheduled CFP game CFBD hasn't listed yet: which bowl, in the footer
+   spot a live card uses for down-and-distance. Its undecided sides are labels
+   ("BYU / Indiana winner"), drawn quieter than a real team. The card has no
+   game page, so it drops the pointer the other cards show. */
+.sb-bowl-line {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--cc-border);
+    font-size: 11px;
+    color: var(--cc-muted-bright);
+    overflow-wrap: anywhere;
+}
+.sb-card.sb-placeholder {
+    cursor: default;
+}
+.sb-team-tbd {
+    font-style: italic;
+    color: var(--cc-muted);
+}
+.sb-side.is-tbd .sb-logo-fallback {
+    color: var(--cc-muted-2);
+}
+
 .sb-side {
     display: flex;
     align-items: center;

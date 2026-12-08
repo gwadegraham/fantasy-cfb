@@ -1080,3 +1080,9 @@
 .pd-send-verdict { color: var(--cc-muted); font-size: 0.75rem; }
 .pd-settings-h { margin-top: 12px; color: var(--cc-muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
 .pd-setting { color: var(--cc-muted-bright); font-size: 0.78rem; }
+
+/* CFP schedule: one fieldset per bracket slot, inputs wrapping on a phone. */
+.cfp-schedule-rows { width: 100%; display: flex; flex-direction: column; gap: 0.6em; margin: 0.5em 0; }
+.cfp-schedule-row { display: flex; flex-wrap: wrap; gap: 0.4em; border: 1px solid var(--cc-border); border-radius: var(--cc-r-md, 8px); padding: 0.5em 0.6em 0.6em; margin: 0; }
+.cfp-schedule-row legend { font-size: 0.85em; color: var(--cc-muted); padding: 0 0.3em; width: auto; margin: 0; float: none; }
+.cfp-schedule-row input { flex: 1 1 8em; min-width: 0; }

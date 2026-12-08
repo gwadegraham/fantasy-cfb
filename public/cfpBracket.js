@@ -93,6 +93,10 @@
 
     function matchupCard(bracketGame, data) {
         var game = bracketGame.game;
+        // A slot CFBD hasn't listed yet, from the hand-entered schedule: its
+        // date, venue and TV draw where a real game's would. Kept apart from
+        // `game` so the card stays unlinked and is never read as live.
+        var sched = !game ? bracketGame.scheduled : null;
         var teams = bracketGame.teams || [];
         var t1 = teams[0] || null;
         var t2 = teams[1] || null;
@@ -106,16 +110,20 @@
         if (bracketGame.bowlName) {
             venueHtml += '<span class="cfp-game-bowl">' + escapeHtml(bracketGame.bowlName) + '</span>';
         }
-        if (game && game.venue) {
+        // The Rose Bowl is played in the Rose Bowl: a venue that only repeats
+        // the bowl's name is left off rather than printed twice.
+        var sameAsBowl = function (v) {
+            return !!(v && bracketGame.bowlName && String(v).toLowerCase() === String(bracketGame.bowlName).toLowerCase());
+        };
+        var venue = (game && game.venue) || (sched && sched.venue) || bracketGame.projectedVenue;
+        if (venue && !sameAsBowl(venue)) {
             venueHtml += (venueHtml ? '<span class="cfp-meta-dot"></span>' : '') +
-                         '<span class="cfp-game-venue">' + escapeHtml(game.venue) + '</span>';
-        } else if (bracketGame.projectedVenue) {
-            venueHtml += (venueHtml ? '<span class="cfp-meta-dot"></span>' : '') +
-                         '<span class="cfp-game-venue">' + escapeHtml(bracketGame.projectedVenue) + '</span>';
+                         '<span class="cfp-game-venue">' + escapeHtml(venue) + '</span>';
         }
-        if (game && game.outlet) {
+        var outlet = (game && game.outlet) || (sched && sched.outlet);
+        if (outlet) {
             venueHtml += (venueHtml ? '<span class="cfp-meta-dot"></span>' : '') +
-                         '<span class="cfp-game-outlet"><i class="fas fa-tv"></i> ' + escapeHtml(game.outlet) + '</span>';
+                         '<span class="cfp-game-outlet"><i class="fas fa-tv"></i> ' + escapeHtml(outlet) + '</span>';
         }
 
         // Down-and-distance, live only. The field is nulled when a game finals,
@@ -138,7 +146,7 @@
 
         return '<div class="cfp-matchup' + clickClass + '" data-round="' + bracketGame.round + '" data-slot="' + (bracketGame.bracketSlot || '') + '"' + clickAttr + '>' +
                '<div class="cfp-matchup-header">' +
-               statusPill(game) +
+               statusPill(game || (sched && sched.startDate ? { startDate: sched.startDate } : null)) +
                (ptsLabel ? '<span class="cfp-matchup-pts">' + ptsLabel + '</span>' : '') +
                '</div>' +
                teamCard(t1, game, t1 && winner === t1.teamId) +

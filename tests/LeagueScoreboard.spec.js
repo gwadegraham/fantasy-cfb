@@ -621,3 +621,18 @@ describe('postseasonKind', () => {
         expect(postseasonKind({ id: 4, seasonType: 'regular', notes: 'College Football Playoff' }, ids)).toBeNull();
     });
 });
+
+describe('shapeGames with scheduled CFP placeholders', () => {
+    const { shapeGames } = require('../modules/league-scoreboard');
+    const ctx = { owners: {}, points: {}, teams: {}, ranks: {}, records: {}, lines: {}, nowMs: 0 };
+    const ph = (slot) => ({ slot, round: 'quarterfinal', roundLabel: 'CFP Quarterfinal', bowlName: slot,
+        startDate: '2027-01-01T17:00:00.000Z', sides: [{ teamId: null, label: 'X' }, { teamId: null, label: 'Y' }] });
+
+    test('placeholders at the same kickoff keep a stable order by id', () => {
+        const out = shapeGames([], ctx, [ph('QF4'), ph('QF2'), ph('QF3')]);
+        expect(out.map(g => g.id)).toEqual(['cfp-QF2', 'cfp-QF3', 'cfp-QF4']);
+    });
+    test('with no placeholders, nothing changes', () => {
+        expect(shapeGames([], ctx)).toEqual([]);
+    });
+});

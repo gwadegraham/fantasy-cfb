@@ -143,6 +143,15 @@ function ownerHtml(side) {
 }
 
 function sideHtml(side, game, isWinner) {
+    // A scheduled CFP game's undecided side ("BYU / Indiana winner"): a label,
+    // not a team, so no logo, no link and nothing on the right.
+    if (side.tbd) {
+        return '<div class="sb-side is-tbd">'
+            + '<i class="fa-solid fa-helmet-un sb-logo-fallback"></i>'
+            + '<span class="sb-team sb-team-tbd">' + esc(side.team) + '</span>'
+            + '<span class="sb-score"></span>'
+            + '</div>';
+    }
     var logo = side.logo
         ? '<img class="sb-logo" src="' + esc(side.logo) + '" alt="">'
         : '<i class="fa-solid fa-helmet-un sb-logo-fallback"></i>';
@@ -217,6 +226,22 @@ function cardHtml(game) {
     // routinely wider than a card, and in a forty-card grid it was noise next to
     // the one line that actually reads at a glance. The game detail page carries
     // the prose.
+    // A CFP game CFBD hasn't listed yet (hand-entered schedule): the bowl on
+    // its own line, since "TBD vs TBD" alone says nothing about which game it
+    // is. No game page exists, so the card is not a link.
+    if (game.placeholder) {
+        return '<div class="sb-card sb-state-pre sb-placeholder' + (game.leagueGame ? ' is-league' : '') + '"'
+            + ' data-slot="' + esc(game.slot) + '">'
+            + '<div class="sb-card-head">'
+            + '<span class="sb-state">' + esc(stateLabel(game)) + '</span>'
+            + (meta.length ? '<span class="sb-meta">' + meta.join(' · ') + '</span>' : '')
+            + '</div>'
+            + sideHtml(game.away, game, false)
+            + sideHtml(game.home, game, false)
+            + (game.notes ? '<div class="sb-bowl-line">' + esc(game.notes) + '</div>' : '')
+            + '</div>';
+    }
+
     var live = game.situation
         ? '<div class="sb-live-line"><span class="sb-situation">' + esc(game.situation) + '</span></div>'
         : '';
@@ -773,6 +798,14 @@ function syncStickyTop() {
     root.setProperty('--sb-weeks-h', weekBarHeightPx() + 'px');
 }
 
+// The game a tap on the slate opens: the id on the card it landed in. A
+// scheduled CFP card (cardHtml's placeholder branch) carries none — there is
+// no game page yet — so a tap on it opens nothing.
+function cardGameId(target) {
+    var card = target && target.closest ? target.closest('.sb-card') : null;
+    return card && card.hasAttribute('data-game') ? card.getAttribute('data-game') : null;
+}
+
 document.addEventListener('DOMContentLoaded', function () {
     syncStickyTop();
     window.addEventListener('resize', syncStickyTop);
@@ -806,11 +839,11 @@ document.addEventListener('DOMContentLoaded', function () {
     // clicks nobody else wanted.
     var content = document.getElementById('scoreboard-content');
     function openGame(target) {
-        var card = target.closest ? target.closest('.sb-card') : null;
-        if (!card) return;
+        var id = cardGameId(target);
+        if (id == null) return;
         // Through ccLeague: game pages are football-only, and a basketball
         // league's ids collide with football ones.
-        window.ccLeague.open('/game/' + card.getAttribute('data-game'));
+        window.ccLeague.open('/game/' + id);
     }
     content.addEventListener('click', function (e) {
         if (e.target.closest('a')) return;

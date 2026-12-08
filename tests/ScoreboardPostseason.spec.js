@@ -130,3 +130,62 @@ describe('loading a slate', () => {
         expect(p.run('sbState.post')).toBeNull();
     });
 });
+
+// A CFP game CFBD hasn't listed yet (modules/league-scoreboard.js
+// shapePlaceholder): a card with no game page to open.
+describe('a scheduled CFP card', () => {
+    const tbd = (label) => ({ id: null, team: label, tbd: true, owner: null, rank: null, record: null, logo: null });
+    const PH = {
+        id: 'cfp-SF1', placeholder: true, slot: 'SF1', state: 'pre', postseasonKind: 'playoff',
+        startDate: '2027-01-15T00:30:00.000Z', startTimeTbd: false, outlet: 'TNT/truTV', weather: null,
+        notes: 'CFP Semifinal · Orange Bowl', leagueGame: false,
+        away: tbd('Peach Bowl winner'), home: tbd('Rose Bowl winner')
+    };
+
+    function cardPage() {
+        const p = page();
+        p.run(`window.ccKickoff = { time: function () { return '6:30 PM'; } };`);
+        return p;
+    }
+
+    test('labels instead of teams, the bowl on its own line, and no link', () => {
+        const { run, doc } = cardPage();
+        doc.getElementById('scoreboard-content').innerHTML = run(`cardHtml(${JSON.stringify(PH)})`);
+        const card = doc.querySelector('.sb-card');
+        expect(card.classList.contains('sb-placeholder')).toBe(true);
+        expect(card.hasAttribute('data-game')).toBe(false);
+        expect(card.getAttribute('role')).toBeNull();
+        expect([...card.querySelectorAll('.sb-team-tbd')].map(e => e.textContent)).toEqual(['Peach Bowl winner', 'Rose Bowl winner']);
+        expect(card.querySelectorAll('a')).toHaveLength(0);
+        expect(card.querySelector('.sb-bowl-line').textContent).toBe('CFP Semifinal · Orange Bowl');
+        expect(card.querySelector('.sb-meta').textContent).toBe('TNT/truTV');
+    });
+
+    test('a tap on it opens no game; a tap on a real card does', () => {
+        const { run, doc } = cardPage();
+        const real = { id: 401, state: 'pre', startDate: PH.startDate, weather: null,
+            away: { id: 1, team: 'A' }, home: { id: 2, team: 'B' } };
+        doc.getElementById('scoreboard-content').innerHTML =
+            run(`cardHtml(${JSON.stringify(PH)}) + cardHtml(${JSON.stringify(real)})`);
+        const [ph, game] = doc.querySelectorAll('.sb-card');
+        expect(run('cardGameId')(ph.querySelector('.sb-bowl-line'))).toBeNull();
+        expect(run('cardGameId')(game.querySelector('.sb-card-head'))).toBe('401');
+    });
+
+    test('a known team on it is drawn and linked like any other', () => {
+        const { run, doc } = cardPage();
+        const withTeam = Object.assign({}, PH, { home: { id: 61, team: 'Georgia', rank: 3, record: '7-1',
+            logo: 'http://x/61.png', owner: null, line: null, points: null, possession: false } });
+        doc.getElementById('scoreboard-content').innerHTML = run(`cardHtml(${JSON.stringify(withTeam)})`);
+        const link = doc.querySelector('.sb-card a.sb-team');
+        expect(link.textContent).toBe('Georgia');
+        expect(link.getAttribute('href')).toBe('/team?team=61');
+    });
+
+    test('it counts as a playoff game under the Playoffs filter', () => {
+        const { run } = page();
+        run(`sbState.key = SB_POST; sbState.post = 'playoff';
+             sbState.games = [${JSON.stringify(PH)}, { id: 7, postseasonKind: 'bowl', home: {}, away: {} }];`);
+        expect(run(`slateGames().map(function (g) { return g.id; })`)).toEqual(['cfp-SF1']);
+    });
+});
