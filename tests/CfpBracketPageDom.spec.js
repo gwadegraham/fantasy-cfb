@@ -336,6 +336,48 @@ describe('failures', () => {
     });
 });
 
+// A slot CFBD hasn't listed yet, drawn from the hand-entered schedule
+// (models/cfpSchedule.js): date, venue and TV where a real game's go, but no
+// link and no live state.
+describe('a scheduled placeholder slot', () => {
+    function withPlaceholder(scheduled, bowlName) {
+        const body = payload();
+        body.games = body.games.filter(g => g.round !== 'semifinal').concat([{
+            gameId: null, round: 'semifinal', bracketSlot: 'SF1', roundOrder: 1,
+            bowlName, projectedVenue: null, feedsFrom: null, teams: [], game: null, scheduled
+        }]);
+        return body;
+    }
+    const card = (root) => root.querySelector('.cfp-matchup[data-slot="SF1"]');
+
+    test('shows the kickoff date, bowl, venue and TV', async () => {
+        const root = await renderPage(withPlaceholder(
+            { startDate: '2026-01-15T00:30:00.000Z', venue: 'Hard Rock Stadium', outlet: 'TNT/truTV' }, 'Orange Bowl'));
+        const c = card(root);
+        expect(c.querySelector('.cfp-pill.cfp-scheduled').textContent).toBe('Jan 14 · 6:30 PM CT');
+        expect(c.querySelector('.cfp-game-bowl').textContent).toBe('Orange Bowl');
+        expect(c.querySelector('.cfp-game-venue').textContent).toBe('Hard Rock Stadium');
+        expect(c.querySelector('.cfp-game-outlet').textContent.trim()).toBe('TNT/truTV');
+        expect(c.classList.contains('cfp-matchup-clickable')).toBe(false);
+        expect(c.getAttribute('onclick')).toBeNull();
+    });
+
+    test('a venue that only repeats the bowl name is not printed twice', async () => {
+        const root = await renderPage(withPlaceholder(
+            { startDate: '2026-01-02T01:00:00.000Z', venue: 'Rose Bowl', outlet: null }, 'Rose Bowl'));
+        const c = card(root);
+        expect(c.querySelectorAll('.cfp-game-bowl')).toHaveLength(1);
+        expect(c.querySelector('.cfp-game-venue')).toBeNull();
+    });
+
+    test('no schedule: no pill, no meta line, as before', async () => {
+        const root = await renderPage(withPlaceholder(null, null));
+        const c = card(root);
+        expect(c.querySelector('.cfp-pill')).toBeNull();
+        expect(c.querySelector('.cfp-matchup-meta')).toBeNull();
+    });
+});
+
 // Phones (Dec 2026): the bracket grid was a 620px box scrolling both ways, so a
 // swipe that started on it never reached Playoff Stakes. Below 960px the page
 // now shows one round at a time behind tabs, the viewer's own stakes above

@@ -44,13 +44,18 @@ function captainShare(w, t) {
     return base ? w.captainBonus * pos(t) / base : 0;
 }
 
+// `week` null = every week. The postseason slate passes null: scoring files
+// bowl and CFP points under CFBD's postseason week numbers (week 1 for all of
+// it so far), which collide with regular-season week 1. The map is keyed on
+// team AND game id, so reading every entry cannot cross a regular-season score
+// onto a bowl card — each game id belongs to exactly one game.
 function pointsByTeamGame(users, season, week) {
     const out = {};
     (users || []).forEach(u => {
         const s = (u.seasons || []).find(x => Number(x.season) === Number(season));
         if (!s) return;
         (s.weeklyScore || [])
-            .filter(w => Number(w.week) === Number(week))
+            .filter(w => week == null || Number(w.week) === Number(week))
             .forEach(w => {
                 (w.scoreByTeam || []).forEach(t => {
                     if (t.teamId == null || t.gameId == null) return;
@@ -103,6 +108,57 @@ function weekWindows(games) {
         else { if (t < cur.first) cur.first = t; if (t > cur.last) cur.last = t; }
     });
     return [...by.values()].sort((a, b) => a.week - b.week);
+}
+
+// THE POSTSEASON IS ONE SLATE. CFBD numbers every bowl and every CFP round
+// "week 1" (2024: 46 games, 15 Dec - 20 Jan), and even if it ever splits them
+// the page shows a single "Postseason" tab, so the windows collapse into one
+// regardless of week. null when no postseason game is on file yet.
+function postseasonWindow(games) {
+    let first = Infinity, last = -Infinity;
+    (games || []).forEach(g => {
+        // A Game row's startDate is a string; a hand-entered CFP kickoff
+        // (models/cfpSchedule.js) is a Date, which Date.parse would cut to the
+        // second.
+        const t = g.startDate instanceof Date ? g.startDate.getTime() : Date.parse(g.startDate);
+        if (Number.isNaN(t)) return;
+        if (t < first) first = t;
+        if (t > last) last = t;
+    });
+    return Number.isFinite(first) ? { week: POSTSEASON_KEY, first, last } : null;
+}
+
+// The key the postseason tab goes by, next to the regular weeks' numbers. A
+// string, so it can never collide with a regular week — the postseason's own
+// CFBD week (1) would.
+const POSTSEASON_KEY = 'post';
+
+// Which slate the scoreboard opens on, across both season types: the regular
+// weeks in order, then the postseason as one more window after them. Same rules
+// as the regular season alone (weekState, with the weekend hold), so Army-Navy
+// holds until Monday 07:00 and the page then moves on to the bowls. The whole
+// postseason counts as "live" from its first kickoff to its last, so the page
+// stays on it through the quiet days between rounds.
+function defaultSlate(regularWindows, postWindow, nowMs) {
+    const windows = (regularWindows || []).concat(postWindow ? [postWindow] : []);
+    const key = weekState(windows, nowMs, { hold: true }).week;
+    if (key == null) return null;
+    return key === POSTSEASON_KEY
+        ? { seasonType: 'postseason', week: null }
+        : { seasonType: 'regular', week: key };
+}
+
+// A postseason game is a CFP game or a bowl — the two chips under the
+// Postseason tab. The bracket's game ids decide first (they're the scoring
+// truth, modules/scoring-detectors.js); the notes are the fallback for rounds
+// the stored bracket doesn't list yet. Today's bracket holds only the first
+// round, and CFBD's notes for later rounds all say "College Football Playoff
+// ..." — 2024 and 2025 both match the bracket 11 for 11. null off the
+// postseason.
+function postseasonKind(game, playoffIds) {
+    if (!game || game.seasonType !== 'postseason') return null;
+    if (playoffIds && playoffIds.has(game.id)) return 'playoff';
+    return /playoff/i.test(game.notes || '') ? 'playoff' : 'bowl';
 }
 
 // The scoreboard's own tail, for picking a default week only — deliberately
@@ -407,6 +463,7 @@ function shapeGame(game, ctx) {
         id: game.id,
         week: game.week,
         seasonType: game.seasonType,
+        postseasonKind: postseasonKind(game, ctx.playoffIds),
         startDate: game.startDate,
         startTimeTbd: !!game.startTimeTbd,
         neutralSite: !!game.neutralSite,
@@ -438,22 +495,98 @@ function shapeGame(game, ctx) {
     };
 }
 
+// A CFP game that is scheduled but not yet listed by CFBD (modules/cfp-schedule.js
+// placeholderGames), shaped like a game card. Always "pre": it has no score and
+// no game page to open, so `placeholder` tells the client not to link it. A
+// side is either a known team — drawn like any other, owner badge included —
+// or a label for the game that decides it ("BYU / Indiana winner").
+function placeholderSide(side, ctx) {
+    if (!side || side.teamId == null) {
+        return {
+            id: null, team: (side && side.label) || 'TBD', tbd: true, conference: null, abbr: null,
+            logo: null, rank: null, record: null, line: null, points: null, possession: false, owner: null
+        };
+    }
+    const id = side.teamId;
+    const meta = ctx.teams[id] || {};
+    const owner = ctx.owners[id] || null;
+    return {
+        id,
+        team: side.school,
+        conference: meta.conference || null,
+        abbr: meta.abbr || null,
+        logo: meta.logo || null,
+        rank: ctx.ranks[side.school] || null,
+        record: ctx.records[id] || null,
+        line: null,
+        points: null,
+        possession: false,
+        owner: owner ? {
+            userId: owner.userId,
+            name: owner.name,
+            firstName: owner.firstName,
+            franchise: owner.franchise,
+            color: owner.color,
+            avatarUrl: owner.avatarUrl,
+            initials: owner.initials,
+            points: null
+        } : null
+    };
+}
+
+function shapePlaceholder(p, ctx) {
+    const away = placeholderSide(p.sides[0], ctx);
+    const home = placeholderSide(p.sides[1], ctx);
+    return {
+        id: `cfp-${p.slot}`,
+        placeholder: true,
+        slot: p.slot,
+        week: null,
+        seasonType: 'postseason',
+        postseasonKind: 'playoff',
+        startDate: p.startDate,
+        startTimeTbd: false,
+        neutralSite: true,
+        state: 'pre',
+        period: null,
+        clock: null,
+        situation: null,
+        outlet: p.outlet || null,
+        weather: null,
+        // "CFP Quarterfinal · Fiesta Bowl"; the title game's bowl name is
+        // already in its round label, so it isn't said twice.
+        notes: (p.bowlName && !String(p.roundLabel || '').toLowerCase().includes(p.bowlName.toLowerCase())
+            ? [p.roundLabel, p.bowlName] : [p.roundLabel]).filter(Boolean).join(' · '),
+        venue: p.venue || null,
+        home,
+        away,
+        spread: null,
+        overUnder: null,
+        ranked: !!(home.rank || away.rank),
+        leagueGame: !!(home.owner || away.owner)
+    };
+}
+
 // The slate, kickoff-ordered. Ties broken by game id so two servers rendering
 // the same slate can't disagree on row order (an unstable sort would make the
 // client's diff-and-patch refresh reshuffle rows that didn't change).
-function shapeGames(games, ctx) {
+function shapeGames(games, ctx, placeholders) {
     return (games || [])
         .map(g => shapeGame(g, ctx))
+        .concat((placeholders || []).map(p => shapePlaceholder(p, ctx)))
         .sort((a, b) => {
             const ta = Date.parse(a.startDate) || 0;
             const tb = Date.parse(b.startDate) || 0;
-            return ta - tb || a.id - b.id;
+            // A placeholder's id is a string ("cfp-QF1"), where subtraction is
+            // NaN; those ties fall to a string compare.
+            return ta - tb || (a.id - b.id) || String(a.id).localeCompare(String(b.id));
         });
 }
 
 module.exports = {
     pointsByTeamGame, captainShare, ownersByTeam, weekWindows, defaultWeek, weekState, holdUntil,
     gameState, conferenceList, conferenceLabel, fbsConferenceNames, weekRangeOf,
-    recordsByTeam, spreadSideOf, weekList, shapeGame, shapeGames, initialsOf, hasPossession,
+    recordsByTeam, spreadSideOf, weekList, shapeGame, shapeGames, shapePlaceholder, initialsOf, hasPossession,
+    postseasonWindow, defaultSlate, postseasonKind, POSTSEASON_KEY,
     CONFERENCE_ABBR, WEEK_TAIL_MS, MAX_GAME_MS
 };

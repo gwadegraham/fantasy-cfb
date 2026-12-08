@@ -6,7 +6,7 @@
    explicitly. Without this the 99-card grid collapses to one 300px column. */
 .sb-head,
 .sb-weeks,
-.sb-filters,
+.sb-filter-bar,
 #scoreboard-content {
     width: 100%;
     max-width: 1400px;
@@ -223,14 +223,7 @@
    all the way back up to change a filter.
    z-index sits under the navbar's 50 and over the cards' stacking context,
    which `body > *` gives a z-index of 1. */
-.sb-filters {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 8px 16px 12px;
-    scrollbar-width: none;
+.sb-filter-bar {
     position: sticky;
     /* Below the week strip where that is on screen; --sb-weeks-h is 0 on a
        phone, where the strip is not rendered. */
@@ -244,10 +237,38 @@
        and is not. */
     box-shadow: 0 -6px 0 0 var(--cc-bg);
 }
+.sb-filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 8px 16px 12px;
+    scrollbar-width: none;
+}
 .sb-filters::-webkit-scrollbar {
     display: none;
 }
-.sb-chip {
+/* Bowls / Playoffs sit at the front of the chip row on the Postseason tab.
+   display:contents lets the wrapper hide both at once while the pills lay out
+   as the row's own flex items; a thin rule after them separates the toggles
+   from the single-choice chips. */
+.sb-post-filters {
+    display: contents;
+}
+.sb-post-filters::after {
+    content: '';
+    flex-shrink: 0;
+    width: 1px;
+    align-self: stretch;
+    margin: 4px 2px;
+    background: var(--cc-border);
+}
+.sb-post-filters[hidden] {
+    display: none;
+}
+.sb-chip,
+.sb-post-chip {
     white-space: nowrap;
     flex-shrink: 0;
     background: var(--cc-surface);
@@ -257,11 +278,13 @@
     padding: 6px 14px;
     font-size: 13px;
 }
-.sb-chip:hover {
+.sb-chip:hover,
+.sb-post-chip:hover {
     background: var(--cc-surface-3);
     color: var(--cc-text);
 }
-.sb-chip.is-active {
+.sb-chip.is-active,
+.sb-post-chip.is-active {
     background: var(--cc-accent);
     border-color: var(--cc-accent);
     color: #fff;
@@ -395,6 +418,29 @@
     font-weight: 600;
     color: var(--cc-accent);
     overflow-wrap: anywhere;
+}
+
+/* A scheduled CFP game CFBD hasn't listed yet: which bowl, in the footer
+   spot a live card uses for down-and-distance. Its undecided sides are labels
+   ("BYU / Indiana winner"), drawn quieter than a real team. The card has no
+   game page, so it drops the pointer the other cards show. */
+.sb-bowl-line {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--cc-border);
+    font-size: 11px;
+    color: var(--cc-muted-bright);
+    overflow-wrap: anywhere;
+}
+.sb-card.sb-placeholder {
+    cursor: default;
+}
+.sb-team-tbd {
+    font-style: italic;
+    color: var(--cc-muted);
+}
+.sb-side.is-tbd .sb-logo-fallback {
+    color: var(--cc-muted-2);
 }
 
 .sb-side {

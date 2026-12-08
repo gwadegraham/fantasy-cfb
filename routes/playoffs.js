@@ -2,6 +2,8 @@ const express = require('express');
 const franchiseRepo = require('../modules/franchise-repo');
 const router = express.Router();
 const CfpBracket = require('../models/cfpBracket');
+const CfpSchedule = require('../models/cfpSchedule');
+const cfpSchedule = require('../modules/cfp-schedule');
 const { deriveBracket, BracketRejected, ROUNDS } = require('../modules/cfp-bracket');
 const Team = require('../models/team');
 const Game = require('../models/game');
@@ -208,6 +210,62 @@ router.post('/cfp/:season/refresh', async (req, res) => {
         });
     } catch (err) {
         return res.status(500).json({ message: err.message });
+    }
+});
+
+// The hand-entered QF / SF / title-game schedule (models/cfpSchedule.js). GET
+// is open to members like every read here; PUT is Admin-only through the
+// /playoffs gate in server.js. Times go in and come out as Eastern date + time
+// strings, the way the schedule is announced; stored as UTC.
+router.get('/cfp-schedule/:season', async (req, res) => {
+    if (!/^\d{4}$/.test(req.params.season)) {
+        return res.status(400).json({ message: 'Invalid season' });
+    }
+    try {
+        const season = Number(req.params.season);
+        const doc = await CfpSchedule.findOne({ season }).lean();
+        const bySlot = new Map(((doc && doc.slots) || []).map(e => [e.slot, e]));
+        res.status(200).json({
+            season,
+            updatedAt: doc ? doc.updatedAt : null,
+            slots: cfpSchedule.SLOTS.map(s => {
+                const e = bySlot.get(s.slot) || {};
+                const et = cfpSchedule.utcToEastern(e.startDate);
+                return {
+                    slot: s.slot, label: cfpSchedule.slotLabel(s.slot),
+                    bowlName: e.bowlName || '', date: et.date, time: et.time,
+                    venue: e.venue || '', outlet: e.outlet || ''
+                };
+            })
+        });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+});
+
+// Replaces the season's whole schedule with what the form sent: a row left
+// blank is removed. Nothing here touches the bracket or any Game doc.
+router.put('/cfp-schedule/:season', async (req, res) => {
+    if (!/^\d{4}$/.test(req.params.season)) {
+        return res.status(400).json({ message: 'Invalid season' });
+    }
+    try {
+        const season = Number(req.params.season);
+        // An array is required, even an empty one: a body without it is a
+        // broken request, not "clear the schedule".
+        if (!req.body || !Array.isArray(req.body.slots)) {
+            return res.status(400).json({ message: 'slots must be an array' });
+        }
+        const { slots, errors } = cfpSchedule.normalizeSlots(req.body.slots, season);
+        if (errors.length) return res.status(400).json({ message: errors.join('; ') });
+        const doc = await CfpSchedule.findOneAndUpdate(
+            { season },
+            { $set: { slots, updatedAt: new Date() } },
+            { upsert: true, new: true }
+        ).lean();
+        res.status(200).json({ season, saved: slots.length, updatedAt: doc.updatedAt });
+    } catch (err) {
+        res.status(500).json({ message: err.message });
     }
 });
 
@@ -882,17 +940,42 @@ router.get('/bracket/:season/:league', async (req, res) => {
 
         // Enrich games with Game doc data (scores, venue, date, etc.)
         const gameIds = (bracket.games || []).filter(g => g.gameId).map(g => g.gameId);
-        const gameDocs = await Game.find(
+        const [gameDocs, schedule] = await Promise.all([Game.find(
             { id: { $in: gameIds } },
             { id: 1, homeId: 1, awayId: 1, homeTeam: 1, awayTeam: 1, homePoints: 1,
               awayPoints: 1, completed: 1, venue: 1, startDate: 1, startTimeTbd: 1, period: 1, clock: 1,
-              situation: 1, outlet: 1, notes: 1, attendance: 1, neutralSite: 1 }
-        );
+              situation: 1, outlet: 1, notes: 1, attendance: 1, neutralSite: 1, seasonType: 1 }
+        ).lean(), projected ? null : CfpSchedule.findOne({ season: seasonNum }).lean()]);
         const gameMap = {};
         gameDocs.forEach(g => { gameMap[g.id] = g; });
 
+        // The hand-entered schedule for every slot still without a real game
+        // (models/cfpSchedule.js): bowl, kickoff, venue, TV, and a first-round
+        // winner moved up into its quarterfinal once that game is final.
+        const scheduledBySlot = new Map(cfpSchedule.placeholderGames({
+            schedule, participants: bracket.participants, games: gameDocs,
+            playoffIds: new Set(gameIds)
+        }).map(p => [p.slot, p]));
+
         const enrichedGames = (bracket.games || []).map(g => {
             const gameDoc = g.gameId ? gameMap[g.gameId] : null;
+            const sched = !g.gameId ? scheduledBySlot.get(g.bracketSlot) : null;
+            if (sched) {
+                g = { ...g, bowlName: g.bowlName || sched.bowlName };
+                // Only a team the placeholder didn't have: its bye team stays,
+                // and a decided first-round winner fills the TBD side.
+                const known = new Set((g.teams || []).filter(Boolean).map(t => Number(t.teamId)));
+                const add = sched.sides.filter(x => x.teamId != null && !known.has(Number(x.teamId)));
+                if (add.length) {
+                    const teams = (g.teams || []).slice();
+                    add.forEach(x => {
+                        const t = { teamId: x.teamId, school: x.school, seed: x.seed };
+                        const i = teams.findIndex(v => !v);
+                        if (i > -1) teams[i] = t; else if (teams.length < 2) teams.push(t);
+                    });
+                    g.teams = teams;
+                }
+            }
             const teams = (g.teams || []).map(gt => {
                 if (!gt) return null;
                 const t = teamMap[gt.teamId] || {};
@@ -930,6 +1013,13 @@ router.get('/bracket/:season/:league', async (req, res) => {
                 teams: homeOnBottom(teams),
                 feedsFrom: g.feedsFrom || null,
                 projectedVenue,
+                // Drawn where a real game's date, venue and TV go; `game` stays
+                // null, so the card still isn't a link and never reads as live.
+                scheduled: sched ? {
+                    startDate: sched.startDate,
+                    venue: sched.venue,
+                    outlet: sched.outlet
+                } : null,
                 game: gameDoc ? {
                     completed: gameDoc.completed,
                     venue: gameDoc.venue,
