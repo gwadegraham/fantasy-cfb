@@ -537,6 +537,13 @@ function placeholderSide(side, ctx) {
 function shapePlaceholder(p, ctx) {
     const away = placeholderSide(p.sides[0], ctx);
     const home = placeholderSide(p.sides[1], ctx);
+    // Managers with a team that can still reach this game, drawn or not. The
+    // filters use it: a "Texas / Boise State winner" side is still a league
+    // game when Texas is owned.
+    const contenderOwners = [...new Set((p.contenders || [])
+        .map(id => ctx.owners[id])
+        .filter(Boolean)
+        .map(o => String(o.userId)))];
     return {
         id: `cfp-${p.slot}`,
         placeholder: true,
@@ -563,7 +570,8 @@ function shapePlaceholder(p, ctx) {
         spread: null,
         overUnder: null,
         ranked: !!(home.rank || away.rank),
-        leagueGame: !!(home.owner || away.owner)
+        contenderOwners,
+        leagueGame: !!(home.owner || away.owner) || contenderOwners.length > 0
     };
 }
 
