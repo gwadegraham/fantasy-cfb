@@ -28,7 +28,9 @@
             return p ? p.monthShort + ' ' + p.day : '';
         }
         var d = new Date(iso);
-        return d.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' }) +
+            ' · ' + d.toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' CT';
     }
 
     function roundLabel(round) {
@@ -49,6 +51,60 @@
             championship: 'CHAMP'
         };
         return labels[round] || round;
+    }
+
+    // Phone tab names: short enough that all four fit across 375px.
+    function roundTabLabel(round) {
+        var labels = { first_round: 'First Round', quarterfinal: 'Quarters', semifinal: 'Semis', championship: 'Final' };
+        return labels[round] || round;
+    }
+
+    // The round a phone opens on: the first with a game not yet final, so in
+    // December it is this week's games, not last month's. A finished bracket
+    // opens on the title game.
+    function currentRoundIndex(rounds) {
+        for (var i = 0; i < rounds.length; i++) {
+            if (rounds[i].some(function (g) { return !(g.game && g.game.completed); })) return i;
+        }
+        return Math.max(0, rounds.length - 1);
+    }
+
+    // How much of the top of the window the navbar covers once the page has
+    // scrolled. Not always its height: #navbar is position: sticky, but this
+    // page sets overflow-x: hidden on html.cfp-page and its body (top of
+    // cfpBracket.css, every width), which makes body its own scroll container,
+    // so the bar scrolls away with the page and this returns 0 here today
+    // (measured Dec 2026). It reads the CSS rather than assuming, so dropping
+    // that rule would reserve the navbar's height instead of hiding a heading
+    // under it. A sticky element only pins when every ancestor up to the
+    // document's scroller is overflow: visible.
+    function pinnedNavHeight() {
+        var nav = document.getElementById('navbar');
+        if (!nav) return 0;
+        var pos = getComputedStyle(nav).position;
+        if (pos !== 'sticky' && pos !== 'fixed') return 0;
+        if (pos === 'sticky') {
+            var root = document.scrollingElement || document.documentElement;
+            var visible = function (el) { var o = getComputedStyle(el).overflowY; return !o || o === 'visible'; };
+            var rootVisible = visible(document.documentElement);
+            for (var e = nav.parentElement; e && e !== root; e = e.parentElement) {
+                // body's overflow moves to the viewport when html's is visible.
+                if (e === document.body && rootVisible) continue;
+                if (!visible(e)) return 0;
+            }
+        }
+        return nav.getBoundingClientRect().height;
+    }
+
+    // Scroll a section into view with a small gap above its heading, so it
+    // doesn't land flush against the top edge (or under a pinned navbar).
+    var JUMP_GAP_PX = 16;
+    function jumpTo(selector) {
+        var el = container.querySelector(selector);
+        if (!el) return;
+        var navH = pinnedNavHeight();
+        var top = el.getBoundingClientRect().top + window.pageYOffset - navH - JUMP_GAP_PX;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     }
 
     function statusPill(game) {
@@ -189,6 +245,9 @@
     // switcher only ever offers what /seasons returns — a stored twelve-team
     // bracket, or the active season served as a projection.
     var seasonList = [];
+    // The phone round tab the reader picked. Kept across the live refresh,
+    // which repaints the whole page; cleared when the season changes.
+    var phoneRound = null;
     var viewSeason = (function () {
         try {
             var q = new URLSearchParams(window.location.search).get('season');
@@ -238,6 +297,7 @@
                 viewSeason = next;
                 // The live-refresh timer belongs to the season being left.
                 clearTimeout(cfpTimer);
+                phoneRound = null;
                 try {
                     var url = new URL(window.location.href);
                     url.searchParams.set('season', next);
@@ -247,6 +307,44 @@
                 load();
             });
         });
+    }
+
+    function showPhoneRound(i) {
+        var tabs = container.querySelectorAll('.cfp-round-tab');
+        if (!tabs.length) return;
+        phoneRound = Math.max(0, Math.min(tabs.length - 1, i));
+        tabs.forEach(function (t, j) {
+            t.classList.toggle('active', j === phoneRound);
+            t.setAttribute('aria-selected', String(j === phoneRound));
+        });
+        container.querySelectorAll('.cfp-bracket-linear .cfp-round-section').forEach(function (s, j) {
+            s.classList.toggle('active', j === phoneRound);
+        });
+    }
+
+    function bindPhoneRounds() {
+        var linear = container.querySelector('.cfp-bracket-linear');
+        if (!linear) return;
+        linear.querySelectorAll('.cfp-round-tab').forEach(function (t) {
+            t.addEventListener('click', function () { showPhoneRound(Number(t.getAttribute('data-round-i'))); });
+        });
+        container.querySelectorAll('[data-jump]').forEach(function (a) {
+            a.addEventListener('click', function (e) { e.preventDefault(); jumpTo(a.getAttribute('data-jump')); });
+        });
+        // A sideways swipe changes round; anything closer to vertical is left
+        // alone so it scrolls the page.
+        var x0 = null, y0 = null;
+        linear.addEventListener('touchstart', function (e) {
+            x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+        }, { passive: true });
+        linear.addEventListener('touchend', function (e) {
+            if (x0 == null) return;
+            var dx = e.changedTouches[0].clientX - x0;
+            var dy = e.changedTouches[0].clientY - y0;
+            x0 = null;
+            if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+            showPhoneRound(phoneRound + (dx < 0 ? 1 : -1));
+        }, { passive: true });
     }
 
     async function load() {
@@ -404,17 +502,55 @@
         html += '</div>'; // bracket-grid
         html += '</div>'; // bracket-wrap
 
-        // Mobile: linear flow (hidden on desktop)
+        // Phones: one round at a time behind tabs, games full width (Dec 2026).
+        // The grid above used to be a 620px box that scrolled both ways inside
+        // the page, so a swipe that started on it never reached Playoff Stakes.
+        // Here nothing scrolls sideways: up/down is always the page, and a
+        // sideways swipe changes round.
+        var rounds = [firstRound, quarterfinals, semifinals, championship].filter(function (r) { return r.length; });
+        if (phoneRound == null || phoneRound >= rounds.length) phoneRound = currentRoundIndex(rounds);
+
+        var viewerId = (typeof userState !== 'undefined' && userState && userState.user_metadata && userState.user_metadata.metadata) ? (userState.user_metadata.metadata.userId || '') : '';
+        var mine = (data.franchiseSummary || []).find(function (f) { return f.userId === viewerId; });
+        var hasStakes = !!(data.franchiseSummary && data.franchiseSummary.length);
+
         html += '<div class="cfp-bracket-linear">';
-        [firstRound, quarterfinals, semifinals, championship].forEach(function (roundGames) {
-            if (!roundGames.length) return;
-            html += '<div class="cfp-round-section">';
-            html += '<div class="cfp-round-label">' + roundLabel(roundGames[0].round) + '</div>';
+        // Your own stakes first: it is what people would otherwise miss below.
+        if (mine) {
+            var outIds = {};
+            (data.participants || []).forEach(function (p) { if (p.eliminatedIn) outIds[p.teamId] = true; });
+            var alive = (mine.teams || []).filter(function (t) { return !outIds[t.teamId]; });
+            var aliveText = alive.length
+                ? alive.map(function (t) { return t.school; }).join(', ') + ' alive'
+                : 'No teams left';
+            var mineColor = mine.color ? colorHex(mine.color) : 'var(--cc-interactive)';
+            var mineAvatar = mine.avatarUrl
+                ? '<img src="' + mine.avatarUrl + '" class="cfp-mine-avatar" alt="" onerror="this.style.display=\'none\'">'
+                : '<span class="cfp-mine-avatar" style="background:' + mineColor + '"></span>';
+            html += '<button type="button" class="cfp-mine" data-jump=".cfp-stakes-section">' + mineAvatar +
+                    '<span class="cfp-mine-text"><span class="cfp-mine-label">Your stakes</span>' +
+                    '<span class="cfp-mine-alive">' + escapeHtml(aliveText) + '</span></span>' +
+                    '<span class="cfp-mine-pts">' + (mine.maxPoints || 0) + '<small>max pts</small></span>' +
+                    '<i class="fas fa-chevron-right" aria-hidden="true"></i></button>';
+        }
+        html += '<div class="cfp-round-tabs" role="tablist" aria-label="Round">';
+        rounds.forEach(function (r, i) {
+            var on = i === phoneRound;
+            html += '<button type="button" role="tab" class="cfp-round-tab' + (on ? ' active' : '') + '" data-round-i="' + i + '"' +
+                    ' aria-selected="' + on + '">' + roundTabLabel(r[0].round) + '</button>';
+        });
+        html += '</div>';
+        rounds.forEach(function (roundGames, i) {
+            html += '<div class="cfp-round-section' + (i === phoneRound ? ' active' : '') + '" role="tabpanel" data-round-i="' + i + '">';
             roundGames.forEach(function (g) {
                 html += matchupCard(g, data);
             });
             html += '</div>';
         });
+        html += '<div class="cfp-more-below">More below: ' +
+                (hasStakes ? '<a href="#" data-jump=".cfp-stakes-section">Playoff Stakes</a><span class="cfp-more-dot">·</span>' : '') +
+                '<a href="#" data-jump=".cfp-points-section">Points</a><span class="cfp-more-dot">·</span>' +
+                '<a href="#" data-jump=".cfp-field-section">The Field</a> <i class="fas fa-arrow-down" aria-hidden="true"></i></div>';
         html += '</div>';
 
         // Franchise stakes section
@@ -541,6 +677,7 @@
         // Re-bound on every paint: the live refresh replaces the whole subtree,
         // so listeners attached to the previous pills are gone with it.
         bindSeasonPills();
+        bindPhoneRounds();
     }
 
     load();
