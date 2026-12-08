@@ -28,7 +28,9 @@
             return p ? p.monthShort + ' ' + p.day : '';
         }
         var d = new Date(iso);
-        return d.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' }) +
+            ' · ' + d.toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) + ' CT';
     }
 
     function roundLabel(round) {

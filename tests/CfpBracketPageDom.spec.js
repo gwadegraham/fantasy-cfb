@@ -341,6 +341,26 @@ describe('failures', () => {
 // now shows one round at a time behind tabs, the viewer's own stakes above
 // them, and links to the sections below. jsdom applies no media queries, so
 // these check the markup and behaviour, not which layout is visible.
+// Dec 2026: the pill printed the day only, though CFBD had every first-round
+// kickoff. The bracket pins Central for its dates, so the time is Central too.
+describe('a game still to play', () => {
+    const pills = (root) => [...root.querySelectorAll('.cfp-bracket-linear .cfp-scheduled')].map(p => p.textContent);
+
+    test('shows the kickoff time in Central', async () => {
+        const body = payload();
+        body.games[0].game.completed = false;   // 2025-12-19T22:00Z = 4:00 PM CT
+        const root = await renderPage(body);
+        expect(pills(root)).toEqual(['Dec 19 · 4:00 PM CT']);
+    });
+
+    test('an unannounced kickoff shows the date alone', async () => {
+        const body = payload();
+        Object.assign(body.games[0].game, { completed: false, startTimeTbd: true });
+        const root = await renderPage(body);
+        expect(pills(root)).toEqual(['Dec 20']);   // the ccKickoff stub's date
+    });
+});
+
 describe('phone round tabs', () => {
     const tabs = (root) => [...root.querySelectorAll('.cfp-round-tab')];
     const activeTab = (root) => root.querySelector('.cfp-round-tab.active').textContent;
