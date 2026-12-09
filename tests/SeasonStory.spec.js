@@ -11,7 +11,7 @@ function fixture() {
     const me = {
         _id: 'me', firstName: 'Ann', lastName: 'Lee', seasons: [{
             season: 2026, franchiseName: 'Lee Side',
-            teams: [{ id: 1, school: 'Oregon', color: '#154733' }, { id: 2, school: 'Duke' }, { id: 3, school: 'Utah' }],
+            teams: [{ id: 1, school: 'Oregon', color: '#154733', mascot: 'Ducks' }, { id: 2, school: 'Duke' }, { id: 3, school: 'Utah' }],
             weeklyScore: [
                 // Captain Oregon: top scorer (hit).
                 wk(1, [['Oregon', 1, 20], ['Duke', 2, 5], ['Utah', 3, 5]], { captainTeamId: 1, captainBonus: 20 }),
@@ -164,6 +164,7 @@ describe('buildSeasonStory', () => {
         const s = build();
         expect(s.mvp.color).toBe('#154733');
         expect(s.mvp.ink).toBe('#f1e8d4');
+        expect(s.mvp.mascot).toBe('Ducks');   // the MVP background reads the nickname
     });
 });
 

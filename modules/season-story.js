@@ -251,6 +251,9 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) 
     const postLeader = profiles.slice().sort((a, b) => b.post - a.post)[0];
     const colorOf = (school) => { const m = metaOf(null, school); return m ? hex(m.color) : null; };
     const mvpColor = recap.mvp ? colorOf(recap.mvp.school) : null;
+    // The MVP slide's drifting background reads the team's nickname
+    // ("BULLDOGS"), not the school name the headline already says.
+    const mvpMascot = recap.mvp ? ((metaOf(null, recap.mvp.school) || {}).mascot || null) : null;
     const postColor = recap.postMvp ? colorOf(recap.postMvp.school) : null;
 
     return {
@@ -266,7 +269,7 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) 
             ...recap.swing, fromPlace: place(recap.swing.from, recap.swing.fromTie), toPlace: place(recap.swing.to, recap.swing.toTie),
             leader: postLeader && postLeader.post > 0 ? { name: postLeader.name, points: postLeader.post, me: postLeader === me } : null
         } : null,
-        mvp: recap.mvp ? { ...recap.mvp, share: recap.mvpShare, color: mvpColor, ink: inkOn(mvpColor) } : null,
+        mvp: recap.mvp ? { ...recap.mvp, share: recap.mvpShare, color: mvpColor, ink: inkOn(mvpColor), mascot: mvpMascot } : null,
         postMvp: recap.postMvp ? { ...recap.postMvp, color: postColor, ink: inkOn(postColor) } : null,
         bestWeek: recap.bestWeek ? {
             ...recap.bestWeek, week: Number(String(recap.bestWeek.label).replace(/\D/g, '')) || null,

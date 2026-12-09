@@ -104,7 +104,7 @@
         // 4 · Season MVP
         if (s.mvp) {
             const m = s.mvp;
-            out.push({ cls: 'ss-spot ss-halftone', ink: m.ink || '#f1e8d4', style: teamVars(m), pattern: m.school, html: `
+            out.push({ cls: 'ss-spot ss-halftone', ink: m.ink || '#f1e8d4', style: teamVars(m), pattern: m.mascot || m.school, html: `
                 <div class="ss-pattern" aria-hidden="true"></div>
                 ${kick(next(), 'Season MVP')}
                 ${m.logo ? `<img class="ss-logo ss-a-pop"${d(0.3)} src="${esc(m.logo)}" alt="">` : ''}

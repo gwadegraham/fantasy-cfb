@@ -93,6 +93,12 @@ describe('buildSlides', () => {
         expect(items).toEqual([4, 4]);
     });
 
+    test('the MVP background drifts the team nickname, falling back to the school', () => {
+        const mvp = (m) => ss.buildSlides(story({ mvp: { ...story().mvp, ...m } })).find(x => /Season MVP/.test(x.html)).pattern;
+        expect(mvp({ mascot: 'Bulldogs' })).toBe('Bulldogs');
+        expect(mvp({ mascot: null })).toBe('Georgia');
+    });
+
     test('names are escaped', () => {
         const html = ss.buildSlides(story({ franchise: '<img src=x onerror=1>' }))[0].html;
         expect(html).not.toContain('<img src=x');
