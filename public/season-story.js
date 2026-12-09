@@ -207,7 +207,7 @@
                 <p class="ss-body ss-a-rise"${d(0.8)}>${won.length
                     ? `You took home ${['one', 'two', 'three', 'four'][won.length - 1] || won.length} of the league's ${aw.length} awards.`
                     : `No hardware this year. ${aw.length} awards, none with your name on them.`}</p>
-                <div class="ss-banquet"><div class="ss-awhead ss-a-rise"${d(1)}>Who won what</div><ul>${aw.map(row).join('')}</ul></div>` });
+                <div class="ss-banquet"><ul>${aw.map(row).join('')}</ul></div>` });
         }
 
         // 11 · National champion

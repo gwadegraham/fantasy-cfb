@@ -104,9 +104,10 @@ describe('buildSlides', () => {
     const award = (key, mine, n) => ({ key, title: 'T ' + key, mine, stat: '1 pts', tag: 'tag', winners: Array.from({ length: n || 1 }, (_, i) =>
         ({ name: 'W' + i, me: mine && i === 0, stat: '1 pts', tag: 'tag' })) });
 
-    test('no slide calls the awards a banquet', () => {
+    test('no slide calls the awards a banquet or heads them "Who won what"', () => {
         const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(k => award(k, false)) });
         ss.buildSlides(nine).forEach(x => expect(x.html.replace(/ss-banquet/g, '')).not.toMatch(/banquet/i));
+        ss.buildSlides(nine).forEach(x => expect(x.html).not.toMatch(/who won what/i));
     });
 
     test('Laces is drawn with his idle loops on, so he moves on every slide he is on', () => {
@@ -124,7 +125,7 @@ describe('buildSlides', () => {
         expect(fiveSlide[0].cls).not.toContain('ss-awd-many');
 
         const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((k, i) => award(k, i === 1 || i === 7)) });
-        const slides = ss.buildSlides(nine).filter(x => /League awards|Who won what/.test(x.html));
+        const slides = ss.buildSlides(nine).filter(x => /League awards/.test(x.html));
         expect(slides.length).toBe(1);
         expect(slides[0].cls).toContain('ss-awd-many');
         expect((slides[0].html.match(/<li /g) || []).length).toBe(9);
