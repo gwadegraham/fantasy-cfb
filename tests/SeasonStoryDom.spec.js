@@ -17,7 +17,7 @@ const story = (over) => Object.assign({
     bestWeek: { label: 'Week 8', week: 8, score: 16, bars: [{ week: 1, score: 13 }, { week: 8, score: 16 }] },
     draft: null,
     captain: null,
-    nemesis: { rows: [{ name: 'Bo Ray', w: 3, l: 9, t: 2 }], weeks: 14, top: { name: 'Bo Ray', w: 3, l: 9, t: 2 }, beatYou: true },
+    nemesis: { rows: [{ name: 'Bo Ray', w: 3, l: 9, t: 2 }], games: 14, top: { name: 'Bo Ray', w: 3, l: 9, t: 2 }, beatYou: true },
     awards: { mine: { key: 'oneteam', title: 'One-Team Band', desc: '25% of your season came from one team, Georgia.' },
         others: [{ key: 'bench', title: 'Bench Mob', name: 'Bo Ray', desc: '62 pts from Round 6+ picks.' }] },
     champion: { school: 'Indiana', logo: 'i.png', owner: { name: 'Bo Ray', points: 58, me: false } }

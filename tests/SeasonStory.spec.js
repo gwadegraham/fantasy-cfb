@@ -107,12 +107,23 @@ describe('buildSeasonStory', () => {
         expect(s.bestWeek.leagueBest).toEqual({ name: 'Bo Ray', score: 55, label: 'Week 1' });
     });
 
-    test('nemesis compares roster points over full weeks only', () => {
-        const n = build().nemesis;
-        expect(n.weeks).toBe(2);
+    test('nemesis is skipped in a season without head-to-head games', () => {
+        expect(build().nemesis).toBeNull();
+    });
+
+    test('nemesis is your real head-to-head record against each opponent', () => {
+        const f = fixture();
+        const ws = f.me.seasons[0].weeklyScore;
+        ws[0].h2hOpponentId = 'b'; ws[0].h2hResult = 'L';
+        ws[1].h2hOpponentId = 'c'; ws[1].h2hResult = 'W';
+        ws[2].h2hOpponentId = 'b'; ws[2].h2hResult = 'L';
+        // A postseason row never counts, even if it carried a stamp.
+        ws[3].h2hOpponentId = 'c'; ws[3].h2hResult = 'L';
+        const n = buildSeasonStory({ recap: f.recap, user: f.me, leagueUsers: [f.me, f.b, f.c], season: 2026, bracket: f.bracket, draft: f.draft }).nemesis;
+        expect(n.games).toBe(3);
         expect(n.top).toEqual({ name: 'Bo Ray', w: 0, l: 2, t: 0 });
         expect(n.beatYou).toBe(true);
-        expect(n.rows.find(r => r.name === 'Cy Fox')).toEqual({ name: 'Cy Fox', w: 2, l: 0, t: 0 });
+        expect(n.rows).toEqual([{ name: 'Bo Ray', w: 0, l: 2, t: 0 }, { name: 'Cy Fox', w: 1, l: 0, t: 0 }]);
     });
 
     test('draft: steal outscored the most earlier picks, reach was outscored by the most later ones', () => {

@@ -249,18 +249,26 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, ga
         captain = { picks: capWeeks.length, hits, grade, bonus: recap.captain ? recap.captain.bonus : 0, best, missed };
     }
 
-    // ---- Nemesis: every regular week, did you outscore them?
+    // ---- Nemesis: your real head-to-head record against each opponent you
+    // played (modules/h2h.js stamps h2hOpponentId + h2hResult on each week).
+    // A season without H2H has none, and the slide is skipped: comparing
+    // weekly scores with managers you never played read as fake records.
     let nemesis = null;
-    if (profiles.length > 1 && fullWeeks.length) {
-        const rows = profiles.filter(p => p !== me).map(p => {
-            let w = 0, l = 0, t = 0;
-            fullWeeks.forEach(W => {
-                const a = round(me.regular[W] || 0), b = round(p.regular[W] || 0);
-                if (a > b) w++; else if (a < b) l++; else t++;
-            });
-            return { name: p.name, w, l, t };
-        }).sort((a, b) => (a.w - a.l) - (b.w - b.l) || b.l - a.l);
-        nemesis = { rows, weeks: fullWeeks.length, top: rows[0], beatYou: rows[0].l > rows[0].w };
+    const byId = {};
+    profiles.forEach(p => { byId[p.id] = p; });
+    const vs = {};
+    const seenWeek = {};
+    (me.weekly || []).forEach(e => {
+        if (e.season === 'postseason' || !e.h2hOpponentId || !e.h2hResult) return;
+        const opp = byId[String(e.h2hOpponentId)];
+        if (!opp || opp === me || seenWeek[e.week]) return;
+        seenWeek[e.week] = true;
+        const r = vs[opp.id] || (vs[opp.id] = { name: opp.name, w: 0, l: 0, t: 0 });
+        if (e.h2hResult === 'W') r.w++; else if (e.h2hResult === 'L') r.l++; else r.t++;
+    });
+    const h2hRows = Object.values(vs).sort((a, b) => (a.w - a.l) - (b.w - b.l) || b.l - a.l);
+    if (h2hRows.length) {
+        nemesis = { rows: h2hRows, games: Object.keys(seenWeek).length, top: h2hRows[0], beatYou: h2hRows[0].l > h2hRows[0].w };
     }
 
     // ---- Awards.

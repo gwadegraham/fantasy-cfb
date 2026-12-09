@@ -179,15 +179,15 @@
             const head = nm.beatYou ? wrapWords(t.name, 11).concat(['had your', 'number.']) : ['Nobody had', 'your number.'];
             const rows = nm.rows.map((r, i) => `<tr class="${i === 0 && nm.beatYou ? 'ss-hot ' : ''}ss-a-rise"${d(1 + i * 0.08)}><td>${esc(r.name)}</td><td>${r.w}–${r.l}${r.t ? '–' + r.t : ''}</td></tr>`).join('');
             const body = nm.beatYou
-                ? `Week by week across ${nm.weeks} weeks, they outscored you ${plural(t.l, 'time')}. You outscored them ${t.w}${t.t ? `, tied ${t.t}` : ''}.`
-                : `Your weekly points against each manager's, over ${nm.weeks} weeks. Nobody outscored you more often than you outscored them.`;
+                ? `They beat you ${plural(t.l, 'time')} head-to-head. You beat them ${t.w}${t.t ? `, tied ${t.t}` : ''}.`
+                : `Your head-to-head record against everyone you played. Nobody beat you more often than you beat them.`;
             out.push({ cls: 'ss-nem ss-halftone', ink: '#f1e8d4', mascot: nm.beatYou ? 'handL' : 'cheer', html: `
                 ${kick(next(), 'Scouting report')}
                 <h1 class="ss-head">${lines(head, 0.15, 0.1)}</h1>
                 <p class="ss-body ss-a-rise"${d(0.55)}>${body}</p>
                 ${nm.beatYou ? `<div class="ss-ghost ss-a-wipe"${d(0.6)} aria-hidden="true">${t.w}–${t.l}${t.t ? '–' + t.t : ''}</div>` : ''}
                 <div class="ss-mascot ss-a-pop"${d(1.1)}></div>
-                <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Weekly points, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
+                <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Head-to-head, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
         }
 
         // 10 · Awards. Five others fit beside the pennant; a bigger league
