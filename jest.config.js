@@ -59,6 +59,24 @@ module.exports = {
             functions: 95,
             lines: 95
         },
+        // The full-screen Season Recap story's data. Each slide is a null
+        // branch when its data is missing, and an award's superlative is a
+        // branch that must only fire for the true league best (each award's
+        // wording is tested both ways). 75 branches: the rest are `|| 0` and
+        // `|| []` guards on fields stored rows always carry.
+        "./modules/season-story.js": {
+            statements: 95,
+            branches: 75,
+            functions: 95,
+            lines: 95
+        },
+        // The whole-season Season Recap: same reasoning as the Regular one.
+        "./modules/full-season-recap.js": {
+            statements: 95,
+            branches: 78,
+            functions: 95,
+            lines: 95
+        },
         // Best Bets ranks real-money legs for the group. The ranking rules that
         // matter most are short branches (trap removal, the no-leak SP+
         // fallback, DK excluded from its own consensus), so branches is the

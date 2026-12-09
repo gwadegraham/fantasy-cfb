@@ -61,9 +61,16 @@ const BRACKET_MAX_AGE_HOURS = 24;
 // checking two weeks out and let the pull itself discover when it's live.
 const BRACKET_LOOKAHEAD_DAYS = 14;
 
+// How long to keep asking after the postseason window's end. CFBD names the
+// national `champion` only once the title game is final, and the Season Recap
+// (modules/full-season-recap.js) opens on that field — a window that shut at
+// the last kickoff would never see it. A few daily calls, then quiet.
+const BRACKET_TAIL_DAYS = 3;
+
 // Is it worth asking CFBD for the bracket yet? True from BRACKET_LOOKAHEAD_DAYS
-// before the first postseason game through the last one — so it covers selection
-// day, the whole bowl/CFP run, and nothing else in the year.
+// before the first postseason game through BRACKET_TAIL_DAYS after the last one —
+// so it covers selection day, the whole bowl/CFP run, the champion landing, and
+// nothing else in the year.
 //
 // Deliberately NOT derived from resolveCurrentWeek. That answers "which week is it
 // now", and on selection weekend the correct answer is still the regular season —
@@ -83,7 +90,7 @@ function bracketWindowOpen(calendar, now, lookaheadDays = BRACKET_LOOKAHEAD_DAYS
     // An unusable end date leaves the window open rather than closed — better to
     // spend the daily call than to silently stop pulling mid-tournament.
     const end = new Date(post.lastGameStart).getTime();
-    return !Number.isFinite(end) || t <= end;
+    return !Number.isFinite(end) || t <= end + BRACKET_TAIL_DAYS * 86400000;
 }
 
 // Last time we ASKED, whatever the answer. The route's maxAgeHours check compares
@@ -641,6 +648,6 @@ module.exports = {
     runFullUpdate, runLiveUpdate, postseasonWeeksToScore, resolveCurrentWeek,
     refreshCfpBracket, bracketWindowOpen, resetBracketThrottle,
     drainCompletions, runCompletionWork,
-    BRACKET_MAX_AGE_HOURS, BRACKET_LOOKAHEAD_DAYS,
+    BRACKET_MAX_AGE_HOURS, BRACKET_LOOKAHEAD_DAYS, BRACKET_TAIL_DAYS,
     _clearInFlight: () => { inFlight = null; liveInFlight = null; }
 };

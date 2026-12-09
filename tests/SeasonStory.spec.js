@@ -1,0 +1,249 @@
+const { buildSeasonStory, shortBowlName, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName } = require('../modules/season-story');
+
+// Three managers, season 2026, three teams each so every regular week is a
+// "core" week. Week 3 is conference-championship week: one team apiece, so it
+// is not a full week and never counts toward best/worst, bars or nemesis.
+const wk = (week, rows, extra) => ({
+    week, score: rows.reduce((s, r) => s + r[2], 0) + ((extra && extra.captainBonus) || 0),
+    scoreByTeam: rows.map(([team, teamId, score]) => ({ team, teamId, score })), ...(extra || {})
+});
+function fixture() {
+    const me = {
+        _id: 'me', firstName: 'Ann', lastName: 'Lee', seasons: [{
+            season: 2026, franchiseName: 'Lee Side',
+            teams: [{ id: 1, school: 'Oregon', color: '#154733', mascot: 'Ducks' }, { id: 2, school: 'Duke' }, { id: 3, school: 'Utah' }],
+            weeklyScore: [
+                // Captain Oregon: top scorer (hit).
+                wk(1, [['Oregon', 1, 20], ['Duke', 2, 5], ['Utah', 3, 5]], { captainTeamId: 1, captainBonus: 20 }),
+                // Captain Duke: Utah outscored it by 12 (miss).
+                wk(2, [['Oregon', 1, 4], ['Duke', 2, 2], ['Utah', 3, 14]], { captainTeamId: 2, captainBonus: 2 }),
+                wk(3, [['Oregon', 1, 1]]),
+                { week: 1, season: 'postseason', score: 30, scoreByTeam: [{ team: 'Oregon', teamId: 1, gameId: 900, score: 30 }] }
+            ]
+        }]
+    };
+    const b = {
+        _id: 'b', firstName: 'Bo', lastName: 'Ray', seasons: [{
+            season: 2026, teams: [{ id: 4 }, { id: 5 }, { id: 6 }],
+            weeklyScore: [
+                wk(1, [['Iowa', 4, 40], ['Ohio State', 5, 10], ['Army', 6, 5]]),
+                wk(2, [['Iowa', 4, 30], ['Ohio State', 5, 2], ['Army', 6, 2]]),
+                wk(3, [['Iowa', 4, 3]])
+            ]
+        }]
+    };
+    const c = {
+        _id: 'c', firstName: 'Cy', lastName: 'Fox', seasons: [{
+            season: 2026, teams: [{ id: 7 }, { id: 8 }, { id: 9 }],
+            weeklyScore: [
+                wk(1, [['Navy', 7, 4], ['Rice', 8, 4], ['Tulane', 9, 4]]),
+                wk(2, [['Navy', 7, 4], ['Rice', 8, 4], ['Tulane', 9, 4]]),
+                wk(3, [['Navy', 7, 1]])
+            ]
+        }]
+    };
+    const recap = {
+        ready: true, total: 103, rank: 1, rankTie: false, leaderGap: null, leadGap: 11,
+        swing: { from: 2, fromTie: false, to: 1, toTie: false, points: 30, leagueHigh: true },
+        mvp: { school: 'Oregon', score: 55 }, mvpShare: 49,
+        postMvp: { school: 'Oregon', score: 30, cfp: 30 },
+        bestWeek: { label: 'Week 1', score: 30, leagueHigh: false },
+        captain: { bonus: 22 },
+        champion: { school: 'Oregon', logo: 'o.png' }
+    };
+    const draft = {
+        totalRounds: 3, picks: [
+            { userId: 'me', round: 1, overall: 1, team: { id: 2, school: 'Duke' } },
+            { userId: 'b', round: 1, overall: 2, team: { id: 4, school: 'Iowa' } },
+            { userId: 'c', round: 1, overall: 3, team: { id: 7, school: 'Navy' } },
+            { userId: 'me', round: 2, overall: 4, team: { id: 3, school: 'Utah' } },
+            { userId: 'b', round: 2, overall: 5, team: { id: 5, school: 'Ohio State' } },
+            { userId: 'c', round: 2, overall: 6, team: { id: 8, school: 'Rice' } },
+            { userId: 'me', round: 3, overall: 7, team: { id: 1, school: 'Oregon' } },
+            { userId: 'b', round: 3, overall: 8, team: { id: 6, school: 'Army' } },
+            { userId: 'c', round: 3, overall: 9, team: { id: 9, school: 'Tulane' } }
+        ]
+    };
+    return { me, b, c, recap, draft, bracket: { champion: { teamId: 1, school: 'Oregon' } } };
+}
+const build = (over) => {
+    const f = fixture();
+    return buildSeasonStory({ recap: f.recap, user: f.me, leagueUsers: [f.me, f.b, f.c], season: 2026, bracket: f.bracket, draft: f.draft, ...(over || {}) });
+};
+
+describe('buildSeasonStory', () => {
+    test('is null until the recap is ready', () => {
+        expect(build({ recap: { ready: false } })).toBeNull();
+    });
+
+    test('names the franchise, not the person, and counts the league', () => {
+        const s = build();
+        expect(s.franchise).toBe('Lee Side');
+        expect(s.managers).toBe(3);
+    });
+
+    test('standings ladder ranks by season total and marks you', () => {
+        const { ladder } = build().standing;
+        expect(ladder.map(r => [r.name, r.total, r.rank])).toEqual([
+            ['Lee Side', 103, 1], ['Bo Ray', 92, 2], ['Cy Fox', 25, 3]
+        ]);
+        expect(ladder.filter(r => r.me).map(r => r.name)).toEqual(['Lee Side']);
+    });
+
+    test('peak is the best place you held after any regular week', () => {
+        const { peak } = build().standing;
+        expect(peak.rank).toBe(2);
+        expect(peak.week).toBe(1);
+    });
+
+    test('best-week bars skip the thin conference-championship week', () => {
+        const s = build();
+        expect(s.bestWeek.week).toBe(1);
+        expect(s.bestWeek.bars.map(b => b.week)).toEqual([1, 2]);
+        // Roster points only: the Captain bonus is not in the bar.
+        expect(s.bestWeek.bars[0].score).toBe(30);
+        // What 30 is measured against: your average, and the league's best week.
+        expect(s.bestWeek.avg).toBe(25);
+        expect(s.bestWeek.leagueBest).toEqual({ name: 'Bo Ray', score: 55, label: 'Week 1' });
+    });
+
+    test('nemesis compares roster points over full weeks only', () => {
+        const n = build().nemesis;
+        expect(n.weeks).toBe(2);
+        expect(n.top).toEqual({ name: 'Bo Ray', w: 0, l: 2, t: 0 });
+        expect(n.beatYou).toBe(true);
+        expect(n.rows.find(r => r.name === 'Cy Fox')).toEqual({ name: 'Cy Fox', w: 2, l: 0, t: 0 });
+    });
+
+    test('draft: steal outscored the most earlier picks, reach was outscored by the most later ones', () => {
+        const d = build().draft;
+        // Duke 7, Utah 19, Oregon 55: Oregon (Rd 3) beat both earlier picks.
+        expect(d.steal).toMatchObject({ school: 'Oregon', round: 3, beat: 2, score: 55 });
+        expect(d.reach).toMatchObject({ school: 'Duke', round: 1, beatenBy: 2 });
+        expect(d.first).toMatchObject({ school: 'Duke', isMvp: false });
+    });
+
+    test('no stored draft → no draft slide', () => {
+        expect(build({ draft: null }).draft).toBeNull();
+    });
+
+    test('captain: a hit is the week your Captain was your top scorer', () => {
+        const c = build().captain;
+        expect(c).toMatchObject({ picks: 2, hits: 1, grade: 'B', bonus: 22 });
+        expect(c.best).toMatchObject({ school: 'Oregon', points: 20 });
+        expect(c.missed).toMatchObject({ school: 'Utah', captain: 'Duke', gap: 12 });
+    });
+
+    test('no Captain picks → no captain slide', () => {
+        const f = fixture();
+        f.me.seasons[0].weeklyScore.forEach(e => { delete e.captainTeamId; delete e.captainBonus; });
+        expect(buildSeasonStory({ recap: f.recap, user: f.me, leagueUsers: [f.me, f.b, f.c], season: 2026, bracket: f.bracket, draft: f.draft }).captain).toBeNull();
+    });
+
+    test('champion names whose roster it was on', () => {
+        expect(build().champion.owner).toEqual({ name: 'Lee Side', points: 55, me: true });
+    });
+
+    test('postseason leader is reported with the swing', () => {
+        expect(build().swing.leader).toEqual({ name: 'Lee Side', points: 30, me: true });
+    });
+
+    test('every award has a title, a winner and what it measured; nobody gets two', () => {
+        const a = build().awards;
+        const all = [a.mine].concat(a.others);
+        all.forEach(x => {
+            expect(x.title).toBeTruthy();
+            expect(x.name).toBeTruthy();
+            expect(x.desc).toMatch(/\d/);
+        });
+        expect(new Set(all.map(x => x.name)).size).toBe(all.length);
+        expect(a.mine).toMatchObject({ key: 'champ', name: 'Lee Side' });
+    });
+
+    test('team colours flow into the MVP slide', () => {
+        const s = build();
+        expect(s.mvp.color).toBe('#154733');
+        expect(s.mvp.ink).toBe('#f1e8d4');
+        expect(s.mvp.mascot).toBe('Ducks');   // the MVP background reads the nickname
+    });
+});
+
+describe('postseason game names', () => {
+    test.each([
+        ['Tony the Tiger Sun Bowl', 'Sun Bowl'],
+        ['Cheez-It Citrus Bowl', 'Citrus Bowl'],
+        ['College Football Playoff Semifinal at the Chick-fil-A Peach Bowl', 'Peach Bowl'],
+        ['Liberty Mutual Music City Bowl', 'Music City Bowl'],
+        ['Sheraton Hawaiʻi Bowl', 'Hawaiʻi Bowl'],
+        ['College Football Playoff National Championship Presented by AT&T', 'National Championship'],
+        ['College Football Playoff First Round Game', 'Playoff First Round'],
+        ['Rose Bowl', 'Rose Bowl'],
+        ['', null],
+        [undefined, null]
+    ])('%s → %s', (raw, short) => expect(shortBowlName(raw)).toBe(short));
+
+    test('the Postseason MVP carries the bowls it played in, sponsor-free', () => {
+        const s = build({ gameNames: { 900: 'Allstate Sugar Bowl' } });
+        expect(s.postMvp.games).toEqual(['Sugar Bowl']);
+        expect(build().postMvp.games).toEqual([]);   // names unknown → the slide falls back
+    });
+});
+
+describe('handOutAwards', () => {
+    const p = (id, extra) => ({ id, name: id, best: 10, worst: 5, post: 0, champPts: null, topShare: null, latePts: null, fast: null, closer: null, bestLabel: 'Week 1', ...extra });
+
+    test('a winner who was not the league best says where they ranked, and who led', () => {
+        // Z has the biggest week but takes Rode the Champ first, so Biggest
+        // Week falls to Y, who was 2nd.
+        const w = handOutAwards([
+            p('Z', { best: 40, champPts: 9 }),
+            p('Y', { best: 30 })
+        ], { champSchool: 'Oregon', lateFrom: 6, rounds: 10 }, 'Y');
+        expect(w.Z.key).toBe('champ');
+        expect(w.Y).toMatchObject({ key: 'bigweek', rank: 2 });
+        expect(w.Y.desc).toBe('The 2nd-best single week in the league: 30 pts, in Week 1 (Z had 40).');
+    });
+
+    test('the league best gets the superlative and no "had" note', () => {
+        const w = handOutAwards([p('Z', { best: 40 }), p('Y', { best: 30 })], { lateFrom: 6, rounds: 10 }, 'Y');
+        expect(w.Z.desc).toBe('The best single week in the league: 40 pts, in Week 1.');
+    });
+
+    test('One-Team Band says "your" to you and "their" to everyone else', () => {
+        const share = { school: 'Georgia', pct: 25 };
+        expect(handOutAwards([p('Y', { best: null, topShare: share })], {}, 'Y').Y.desc).toBe('The biggest one-team share in the league: 25% of your season came from Georgia.');
+        expect(handOutAwards([p('Z', { best: null, topShare: share })], {}, 'Y').Z.desc).toBe('The biggest one-team share in the league: 25% of their season came from Georgia.');
+    });
+});
+
+describe('award wording', () => {
+    // Every award must read on its own to someone who did not win it: what was
+    // measured, the number, and its league rank.
+    const p = { best: 21, worst: 2, bestLabel: 'Week 5', post: 54, champPts: 58, latePts: 62, fast: 40, closer: 33,
+                topShare: { school: 'Georgia', pct: 25 } };
+    const ctx = { champSchool: 'Indiana', lateFrom: 6, rounds: 10 };
+    test.each(AWARDS.filter(a => a.key !== 'champ').map(a => [a.key, a]))('%s', (key, a) => {
+        const first = awardDesc(a, p, 1, ctx, false, { name: 'Bo', v: 99 });
+        const third = awardDesc(a, p, 3, ctx, false, { name: 'Bo', v: 99 });
+        expect(first).toMatch(/^The [a-z]+ .* in the league: .*\d/);
+        expect(third).toMatch(/^The 3rd-/);
+        expect(third.includes('(Bo had 99)')).toBe(!!a.lead);
+    });
+});
+
+describe('helpers', () => {
+    test('hex normalises and rejects junk', () => {
+        expect(hex('BA0C2F')).toBe('#ba0c2f');
+        expect(hex('#ba0c2f')).toBe('#ba0c2f');
+        expect(hex('red')).toBeNull();
+    });
+    test('inkOn: dark ink on light colours, paper on dark ones', () => {
+        expect(inkOn('#ffcd00')).toBe('#14172b');
+        expect(inkOn('#002244')).toBe('#f1e8d4');
+        expect(inkOn(null)).toBeNull();
+    });
+    test('displayName falls back to the person, then a placeholder', () => {
+        expect(displayName({ firstName: 'Ann', lastName: 'Lee', seasons: [] }, 2026)).toBe('Ann Lee');
+        expect(displayName({ seasons: [] }, 2026)).toBe('A manager');
+    });
+});
