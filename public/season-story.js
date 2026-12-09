@@ -319,7 +319,7 @@
         y += 90;
         t.facts.forEach(f => {
             x.fillStyle = 'rgba(20,23,43,0.65)'; x.font = '600 28px "IBM Plex Mono", monospace'; x.fillText(f[0].toUpperCase(), lx, y);
-            x.fillStyle = INK; x.font = '600 34px "IBM Plex Mono", monospace'; x.fillText(fit(x, f[1], tw - stub - 330), lx + 230, y);
+            x.fillStyle = INK; x.font = '600 31px "IBM Plex Mono", monospace'; x.fillText(fit(x, f[1], tx + tw - (lx + 210) - 30), lx + 210, y);
             y += 62;
         });
         const by = ty + th - 170;
@@ -338,7 +338,7 @@
     async function prepareShareFile(story, leagueName) {
         try {
             if (document.fonts && document.fonts.load) {
-                await Promise.all(['240px Anton', '44px Graduate', '600 34px "IBM Plex Mono"', '700 52px Poppins'].map(f => document.fonts.load(f).catch(() => null)));
+                await Promise.all(['240px Anton', '44px Graduate', '600 31px "IBM Plex Mono"', '700 52px Poppins'].map(f => document.fonts.load(f).catch(() => null)));
             }
             const canvas = drawTicket(story, leagueName);
             const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
