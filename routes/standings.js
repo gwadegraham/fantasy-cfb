@@ -17,6 +17,7 @@ const { buildAdvancedHighlights } = require('../modules/standings-highlights');
 const { buildWeeklyRecaps, indexUpsets, indexHoopsResults, completedWeeks } = require('../modules/weekly-recap');
 const { buildSeasonRecap } = require('../modules/season-recap');
 const { buildFullSeasonRecap } = require('../modules/full-season-recap');
+const { buildSeasonStory, hex, inkOn } = require('../modules/season-story');
 const CfpBracket = require('../models/cfpBracket');
 // Shared with the classic standings table and My Team, so a tied placement reads
 // the same everywhere.
@@ -741,10 +742,20 @@ router.get('/full-season-recap/:league/:season/:userId', async (req, res) => {
         const user = users.find(u => String(u._id) === String(userId));
         if (!user) return res.json(empty);
 
-        const champTeam = await Team.findOne({ id: bracket.champion.teamId }, { logos: 1, _id: 0 }).lean();
+        const champTeam = await Team.findOne({ id: bracket.champion.teamId }, { logos: 1, color: 1, _id: 0 }).lean();
         const championLogo = champTeam ? pickLogo(champTeam.logos) : null;
         const recap = buildFullSeasonRecap({ user, leagueUsers: users, season: seasonNum, bracket, championLogo });
-        res.json({ league, ...recap });
+        // The full-screen story's league-relative extras (ladder, draft,
+        // nemesis, awards). A stored draft is optional; without one the draft
+        // slide and Bench Mob simply drop out.
+        const draft = await Draft.findOne({ league, season: seasonNum },
+            { picks: 1, totalRounds: 1, _id: 0 }).lean();
+        const story = buildSeasonStory({ recap, user, leagueUsers: users, season: seasonNum, bracket, draft });
+        if (story && champTeam) {
+            story.champion.color = hex(champTeam.color);
+            story.champion.ink = inkOn(champTeam.color);
+        }
+        res.json({ league, ...recap, story });
     } catch (err) {
         res.status(500).json({ message: err.message });
     }

@@ -397,6 +397,9 @@
 
     function showFullSeasonPopup(data) {
         if (!data || !data.ready || !(data.slides || []).length) return;
+        // The full-screen story (public/season-story.js) when it is loaded and
+        // the server sent its data; the card story otherwise.
+        if (data.story && window.ccSeasonStory && window.ccSeasonStory.open(data)) return;
         openStory(data.slides, { ctaHref: null, recap: data, league: data.league, label: 'Season recap' });
     }
 

@@ -11,6 +11,7 @@ const Franchise = require('../models/franchise');
 const CfpBracket = require('../models/cfpBracket');
 const League = require('../models/league');
 const Team = require('../models/team');
+const Draft = require('../models/draft');
 
 const LEAGUE = 'graham-league';
 const SEASON = 2025;
@@ -64,6 +65,27 @@ test('ready once there is a champion; ends on the champion with its logo', async
     const slides = res.body.slides;
     expect(slides[0].kicker).toBe('Season Recap');
     expect(slides[slides.length - 1]).toMatchObject({ id: 'champion', title: 'Indiana', logo: 'Indiana.png', cta: { href: '/hall-of-fame' } });
+});
+
+test('ready also carries the full-screen story: ladder and champion colours', async () => {
+    await CfpBracket.create({ ...BRACKET, champion: { teamId: 7, school: 'Indiana' } });
+    await Team.create({ ...fullTeam(7, 'Indiana'), color: '#990000' });
+    const { story } = (await get()).body;
+    expect(story).toMatchObject({ season: SEASON, managers: 2, total: 50 });
+    expect(story.standing.ladder.map(r => [r.total, r.me])).toEqual([[50, true], [30, false]]);
+    expect(story.champion).toMatchObject({ school: 'Indiana', color: '#990000', ink: '#f1e8d4', owner: null });
+    expect(story.draft).toBeNull();   // no stored draft
+});
+
+test("the story reads the league's stored draft", async () => {
+    await CfpBracket.create({ ...BRACKET, champion: { teamId: 7, school: 'Indiana' } });
+    await Draft.create({ league: LEAGUE, season: SEASON, totalRounds: 3, picks: [
+        { round: 1, overall: 1, userId: annId, team: { id: 50, school: 'Kent State' } },
+        { round: 2, overall: 3, userId: annId, team: { id: 51, school: 'Akron' } },
+        { round: 3, overall: 5, userId: annId, team: { id: 1, school: 'Oregon' } }
+    ] });
+    const { story } = (await get()).body;
+    expect(story.draft.steal).toMatchObject({ school: 'Oregon', round: 3, beat: 2, score: 50 });
 });
 
 test('a champion with no Team doc still makes a story, logo-less', async () => {
