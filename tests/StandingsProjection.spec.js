@@ -1,4 +1,4 @@
-const { buildProjections, simulateTitleOdds, winsSoFar, gamesPlayed, remainingWinsTarget, BLEND_GAMES } = require('../modules/standings-projection');
+const { buildProjections, simulateTitleOdds, winsSoFar, gamesPlayed, remainingWinsTarget } = require('../modules/standings-projection');
 const { buildPoolContext, buildRankingProxy } = require('../modules/draft-projection');
 const { resolveConfig } = require('../modules/scoring-defaults');
 
@@ -160,10 +160,9 @@ describe('buildProjections', () => {
 });
 
 
-// The remaining-wins forecast. The old version subtracted banked wins from the
-// preseason total, so a loss left the target alone while the games left to hold
-// it shrank — a .500 team was projected to win out from week 4 on, and a 4-3
-// team out-projected a 6-1 one on the same schedule. This is a rate instead.
+// The remaining-wins target. Before a team plays, it is the preseason win
+// total. Once it has played, it is null: the live ratings are used raw, because
+// a pace-based target was schedule-blind (see modules/standings-projection.js).
 describe('remainingWinsTarget', () => {
     const played = (n, wins) => {
         const out = [];
@@ -175,50 +174,62 @@ describe('remainingWinsTarget', () => {
         return out;
     };
 
-    it('carries the preseason pace alone before anything is played', () => {
-        // 10.5 wins in 12 games = 0.875/game, across all 12 still to play.
+    it('carries the preseason total before anything is played', () => {
         expect(remainingWinsTarget(10.5, 1, [], 12)).toBeCloseTo(10.5, 6);
     });
 
     it('never asks for more wins than there are games left', () => {
-        // The case that broke the old model: 4-4 with 4 to play.
-        const target = remainingWinsTarget(10.5, 1, played(8, 4), 4);
-        expect(target).toBeLessThan(4);
-        expect(target).toBeCloseTo(2.83, 1);
+        expect(remainingWinsTarget(14, 1, [], 12)).toBe(12);
+        expect(remainingWinsTarget(-1, 1, [], 12)).toBe(0);
     });
 
-    it('drops as a team keeps losing, instead of holding steady', () => {
-        // Same .500 team, later in the season: the forecast per remaining game
-        // has to fall, which is exactly what subtraction refused to do.
-        const perGame = (gp, wins, left) => remainingWinsTarget(10.5, 1, played(gp, wins), left) / left;
-        expect(perGame(4, 2, 8)).toBeGreaterThan(perGame(8, 4, 4));
-        expect(perGame(8, 4, 4)).toBeGreaterThan(perGame(10, 5, 2));
+    it('hands over to the live ratings once a game is played', () => {
+        expect(remainingWinsTarget(10.5, 1, played(1, 1), 11)).toBeNull();
+        expect(remainingWinsTarget(10.5, 1, played(8, 4), 4)).toBeNull();
     });
 
-    it('ranks a winning team above a losing one on the same schedule', () => {
-        const losing = remainingWinsTarget(10.5, 1, played(7, 3), 5);   // 3-4
-        const winning = remainingWinsTarget(10.5, 1, played(7, 6), 5);  // 6-1
-        expect(winning).toBeGreaterThan(losing);
+    it('ignores games another team played', () => {
+        expect(remainingWinsTarget(10.5, 7, played(4, 2), 12)).toBeCloseTo(10.5, 6);
     });
 
-    it('leans on the preseason number early and on results late', () => {
-        // BLEND_GAMES is the point where actual results earn half the say.
-        const prior = 10.5 / 12;
-        const early = remainingWinsTarget(10.5, 1, played(2, 0), 10) / 10;
-        const late = remainingWinsTarget(10.5, 1, played(10, 0), 2) / 2;
-        expect(prior - early).toBeLessThan(prior - late);   // early stays nearer the prior
-        expect(late).toBeLessThan(early);
-        expect(BLEND_GAMES).toBe(10);
-    });
-
-    it('stays inside [0, games left] at the extremes', () => {
-        expect(remainingWinsTarget(0, 1, played(8, 0), 4)).toBe(0);
-        expect(remainingWinsTarget(12, 1, played(8, 8), 4)).toBeLessThanOrEqual(4);
+    it('is 0 with nothing left and null with no preseason number', () => {
         expect(remainingWinsTarget(10.5, 1, played(8, 4), 0)).toBe(0);
+        expect(remainingWinsTarget(null, 1, [], 8)).toBeNull();
+    });
+});
+
+// The defect this replaced: two teams with the same record and the same
+// preseason total were forecast the same remaining wins whatever was left on
+// their schedules. Calibration spread a fixed target across the games, so a
+// brutal finish and a soft one summed to the same number.
+describe('buildProjections: remaining schedule strength', () => {
+    const season = 2026;
+    const cfg = resolveConfig('graham-league', null);
+    const team = (id, sp, xw) => ({ id, school: 'T' + id, seasons: [{ season, spRating: sp, expectedWins: xw, conference: 'SEC' }] });
+    const teamsById = { '1': team(1, 10, 9), '2': team(2, 0, 6), '3': team(3, 25, 11), '4': team(4, -15, 3) };
+    const rankings = buildRankingProxy(season, teamsById, null);
+    const poolCtx = buildPoolContext(teamsById, season);
+    const g = (id, oppId, done) => ({
+        id, season, seasonType: 'regular', completed: done, conferenceGame: false, neutralSite: false,
+        homeId: 1, awayId: oppId, homeTeam: 'T1', awayTeam: 'T' + oppId, homeConference: 'SEC', awayConference: 'SEC',
+        ...(done ? { homePoints: 30, awayPoints: 20 } : {})
+    });
+    const playedFour = [g(1, 2, true), g(2, 2, true), g(3, 2, true), g(4, 2, true)];
+    const remainingWins = (oppId) => {
+        const users = [{ _id: 'u', firstName: 'A', lastName: 'B', seasons: [{ season, cumulativeScore: 0, teams: [{ id: 1 }] }] }];
+        const games = { '1': playedFour.concat([g(5, oppId, false), g(6, oppId, false)]) };
+        const out = buildProjections(users, teamsById, games, cfg, rankings, poolCtx, season);
+        return out[0].perGame.reduce((s, x) => s + x.winProb, 0);
+    };
+
+    it('forecasts fewer wins against a hard finish than a soft one', () => {
+        expect(remainingWins(3)).toBeLessThan(remainingWins(4) - 0.5);
     });
 
-    it('answers null without a preseason number to anchor on', () => {
-        expect(remainingWinsTarget(null, 1, played(4, 2), 8)).toBeNull();
+    it('uses the raw rating gap once the team has played', () => {
+        const { marginToWinProb } = require('../modules/win-probability');
+        // SP+ 10 at home (+2.5) against SP+ 25, twice.
+        expect(remainingWins(3)).toBeCloseTo(2 * marginToWinProb(10 - 25 + 2.5), 6);
     });
 });
 

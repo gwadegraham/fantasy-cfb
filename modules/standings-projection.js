@@ -7,41 +7,54 @@
 const { projectTeamPoints, spFor, winsFor } = require('./draft-projection');
 const { scheduleForWeeks, matchupWinProb, matchupOutcome, H2H_MAX_WEEK } = require('./h2h');
 
-// How many games it takes for a team's ACTUAL results to earn half the say in
-// its remaining-wins forecast, against its preseason win total.
+// What a team's REMAINING games are worth, once it has played one.
 //
-// The old forecast was subtraction: preseason expectedWins MINUS wins banked. A
-// loss left the target untouched while the games left to hold it shrank, so a
-// .500 team was projected to win every remaining game from week 4 on — and a 4-3
-// team out-projected a 6-1 one on the same schedule. Losing did not lower the
-// forecast, it just crammed the same wins into fewer games.
+// The answer is the live SP+ rating, used raw: no calibration to a win total.
+// SP+ is re-published every week (Team.seasons[].spRating, history in
+// spHistory), and it already blends the preseason prior with the results so
+// far. Pulling it back to a preseason number counts the prior twice.
 //
-// This is a rate instead: blend the preseason pace with the pace actually being
-// played, weighting reality by gp / (gp + K) as games accumulate, then multiply
-// by the games left. It cannot exceed the games remaining, because both paces
-// are per-game rates in [0, 1] — which is why the explicit 0.90 ceiling this
-// replaced is gone rather than kept alongside.
+// What this replaced, and why it was wrong. #440 forecast remaining wins as a
+// RATE: blend the preseason pace with the pace actually played (K = 10), then
+// multiply by the games left. That fixed the old subtraction bug (a 4-3 team
+// out-projecting a 6-1 one), but the rate was schedule-blind. A 6-1 team that
+// had beaten nobody and still had Georgia and Texas to play was asked for its
+// 6-1 pace, and calibrateToExpectedWins could only spread those wins across the
+// games, never lower the total. The bias tracked difficulty in every season we
+// could check:
 //
-// K = 10 backtested against 2024 + 2025 (3,003 team-weeks, remaining wins
-// predicted from every point in every season):
+//   remaining wins, team-weeks from week 2 on, mean abs error / bias by schedule
+//                        blend K=10            raw current rating
+//   2026 weekly SP+      1.067   +0.62 harder  0.954   +0.11 harder
+//                                 -0.57 easier          -0.25 easier
+//   2026 pregame Elo     1.067                 0.981
+//   2025 pregame Elo     1.192                 1.053
+//   2024 pregame Elo     1.168                 1.091
 //
-//   subtraction   mean abs error 1.633 wins   predicted a certain win in every
-//                                             remaining game 11.5% of the time
-//   blend K=10                      1.199     0%
-//   7+ games in    1.275 -> 0.730
-//   record diverged from prior      1.935 -> 0.906
+// "harder"/"easier" = the remaining schedule is harder/easier than the one
+// played, by more than 0.05 wins per game at the team's own rating. 2026 is
+// the first season with weekly spHistory, so it is the only honest SP+ test
+// (stored SP+ for earlier seasons is end-of-season and knows how they
+// finished). Pregame Elo is stored per game in every season, so it stood in
+// for 2024-25 to check the result was not one season's luck.
 //
-// Per-season best was K=16 (2024) and K=10 (2025), and everything from 8 to 18
-// scores within 0.005 wins of the optimum — so this is the middle of a wide flat
-// zone, not a tuned constant.
+// Raw beat the blend at every stage of the season (2026 SP+, games played
+// 1-2 / 3-4 / 5-6 / 7-8 / 9+: 1.556->1.439, 1.430->1.218, 1.136->1.024,
+// 0.899->0.809, 0.577->0.520). Re-solving a rating shift so the blended pace
+// held against the full schedule fixed most of the bias too (0.972), but it
+// was no better than raw and kept a tuned constant, so it lost.
 //
-// Known residual: the blend over-predicts by ~0.23 wins on average, and the bias
-// tracks schedule strength (+0.61 when the remaining schedule is harder than the
-// one played, -0.58 when it is easier). Correcting that needs opponent strength
-// in the term, which cannot be backtested honestly until 2026 has enough weekly
-// spHistory — the stored SP+ for past seasons is end-of-season and knows how
-// they finished.
-const BLEND_GAMES = 10;
+// The switch happens at a team's first completed game, a few days before the
+// Tuesday enrichment job folds that game into SP+. Measured for that window by
+// re-running the 2026 test on ratings one week stale: raw still won right after
+// game one (1.564 -> 1.428) and at every later stage, so there is no gate.
+//
+// Before a team plays, its rating has no results in it, and the preseason win
+// total (the market's number) is the better anchor. That is the draft-night
+// projection, and it stays calibrated.
+//
+// Games that carry CFBD's pregameWinProb (typically the coming week) use it
+// directly either way; see projectTeamPoints.
 
 // Standard deviation, in points, of the part of a manager's POSTSEASON haul the
 // projection cannot see coming.
@@ -101,8 +114,7 @@ function gaussian() {
 const nameOf = (u) => `${u.firstName || ''} ${u.lastName ? u.lastName[0] + '.' : ''}`.trim();
 const initialsOf = (u) => (((u.firstName || '')[0] || '') + ((u.lastName || '')[0] || '')).toUpperCase();
 
-// Count a team's wins among its already-completed regular games (for calibrating
-// the remaining schedule to the remaining expected-win total).
+// Count a team's wins among its already-completed regular games.
 function winsSoFar(teamId, games) {
     let w = 0;
     for (const g of games) {
@@ -114,7 +126,8 @@ function winsSoFar(teamId, games) {
     return w;
 }
 
-// Completed regular games, i.e. the sample the actual pace is measured over.
+// Completed regular games with a score. One is enough to hand a team's
+// remaining forecast to the live ratings (remainingWinsTarget).
 function gamesPlayed(teamId, games) {
     let n = 0;
     for (const g of games) {
@@ -125,26 +138,17 @@ function gamesPlayed(teamId, games) {
     return n;
 }
 
-// Expected wins from a team's REMAINING schedule (see BLEND_GAMES above).
-// Returns null when there is no preseason number to anchor on, which the
-// projection engine answers by falling back to its raw SP+ probabilities.
+// Calibration target for a team's REMAINING schedule (see the note above).
+//
+// Before its first game: the preseason pace across the games left, which for
+// an unplayed season is just the preseason win total. After it: null, which
+// tells projectTeamPoints to use the live ratings uncalibrated. Also null when
+// there is no preseason number at all.
 function remainingWinsTarget(expWins, teamId, allGames, remainingCount) {
-    if (expWins == null) return null;
     if (!remainingCount) return 0;
-
-    const played = gamesPlayed(teamId, allGames);
-    const total = played + remainingCount;
-    if (!total) return null;
-
-    const priorPace = expWins / total;
-    // Before a single game is played there is nothing to blend, so the preseason
-    // pace carries the whole forecast.
-    if (!played) return Math.min(Math.max(priorPace, 0), 1) * remainingCount;
-
-    const actualPace = winsSoFar(teamId, allGames) / played;
-    const weight = played / (played + BLEND_GAMES);
-    const pace = (1 - weight) * priorPace + weight * actualPace;
-    return Math.min(Math.max(pace, 0), 1) * remainingCount;
+    if (gamesPlayed(teamId, allGames) > 0) return null;
+    if (expWins == null) return null;
+    return Math.min(Math.max(expWins, 0), remainingCount);
 }
 
 // Per-manager projection for a season. gamesByTeam: { teamId: [Game] }.
@@ -571,5 +575,5 @@ function simulateTitleOdds(managers, N, opts = {}) {
 }
 
 module.exports = { buildProjections, simulateTitleOdds, winsSoFar, gamesPlayed, remainingWinsTarget,
-                   expectedCaptainWeek, expectedCaptain, expectedH2H, applyEngagement, attachBankedWeeks, BLEND_GAMES,
+                   expectedCaptainWeek, expectedCaptain, expectedH2H, applyEngagement, attachBankedWeeks,
                    POSTSEASON_SD };
