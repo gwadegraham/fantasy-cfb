@@ -18,8 +18,7 @@ const story = (over) => Object.assign({
     draft: null,
     captain: null,
     nemesis: { rows: [{ name: 'Bo Ray', w: 3, l: 9, t: 2 }], games: 14, top: { name: 'Bo Ray', w: 3, l: 9, t: 2 }, beatYou: true },
-    awards: { mine: { key: 'oneteam', title: 'One-Team Band', desc: '25% of your season came from one team, Georgia.' },
-        others: [{ key: 'bench', title: 'Bench Mob', name: 'Bo Ray', desc: '62 pts from Round 6+ picks.' }] },
+    awards: [{ key: 'late', title: 'Late-Round Genius', mine: false, winners: [{ name: 'Bo Ray', me: false, stat: '62 pts', tag: 'Rounds 8–10 picks' }] }],
     champion: { school: 'Indiana', logo: 'i.png', owner: { name: 'Bo Ray', points: 58, me: false } }
 }, over || {});
 
@@ -60,10 +59,13 @@ describe('buildSlides', () => {
         expect(kicks(slides)).toContain('Captain report card');
     });
 
-    test('every award the viewer sees says what it measured', () => {
+    test('each banquet row names the award, the winner, the number and what it measured', () => {
         const html = ss.buildSlides(story()).find(s => /League awards/.test(s.html)).html;
-        expect(html).toContain('Bench Mob');
-        expect(html).toContain('62 pts from Round 6+ picks.');
+        expect(html).toContain('Late-Round Genius');
+        expect(html).toContain('Bo Ray');
+        expect(html).toContain('62 pts');
+        expect(html).toContain('Rounds 8–10 picks');
+        expect(html).toContain('Shut out');   // nothing with your name on it
     });
 
     test('a place held through the bowls compares bowl points, not "5TH → 5TH"', () => {
@@ -99,13 +101,28 @@ describe('buildSlides', () => {
         expect(later).toContain('As high as 2nd after Week 6.');
     });
 
-    test('a big league\'s awards continue on a second slide instead of overflowing', () => {
-        const o = { title: 'Bench Mob', name: 'X', desc: 'd 1' };
-        const many = story({ awards: { mine: story().awards.mine, others: Array.from({ length: 8 }, () => o) } });
-        const ks = kicks(ss.buildSlides(many));
-        expect(ks.filter(k => /^League awards/.test(k))).toEqual(['League awards', 'League awards, continued']);
-        const items = ss.buildSlides(many).filter(x => /League awards/.test(x.html)).map(x => (x.html.match(/<li /g) || []).length);
-        expect(items).toEqual([4, 4]);
+    const award = (key, mine, n) => ({ key, title: 'T ' + key, mine, winners: Array.from({ length: n || 1 }, (_, i) =>
+        ({ name: 'W' + i, me: mine && i === 0, stat: '1 pts', tag: 'tag' })) });
+
+    test('five awards sit beside the pennant; more get their own banquet slide, your wins up front', () => {
+        const five = story({ awards: ['a', 'b', 'c', 'd', 'e'].map(k => award(k, false)) });
+        expect(kicks(ss.buildSlides(five)).filter(k => /League awards|The banquet/.test(k))).toEqual(['League awards']);
+
+        const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((k, i) => award(k, i === 1 || i === 7)) });
+        const slides = ss.buildSlides(nine);
+        expect(kicks(slides).filter(k => /League awards|The banquet/.test(k))).toEqual(['League awards', 'The banquet']);
+        const lis = (re) => (slides.find(x => re.test(x.html)).html.match(/<li /g) || []).length;
+        expect(lis(/League awards/)).toBe(2);   // only the two you won
+        expect(lis(/The banquet</)).toBe(9);
+        const first = slides.find(x => /League awards/.test(x.html)).html;
+        expect(first).toContain('2 awards');
+        expect(first).toContain('You took home two of the league');
+    });
+
+    test('a three-way tie is a count, with you named when you are in it', () => {
+        const row = (mine) => ss.buildSlides(story({ awards: [award('w', mine, 3)] })).find(x => /League awards/.test(x.html)).html;
+        expect(row(false)).toContain('3-way tie');
+        expect(row(true)).toContain('You &amp; 2 others');
     });
 
     test('the MVP background drifts the team nickname, falling back to the school', () => {
@@ -217,8 +234,10 @@ describe('share', () => {
     test('the ticket lists only facts that exist', () => {
         const t = ss.ticketFacts(story());
         expect(t.place).toBe('5TH');
-        expect(t.facts.map(f => f[0])).toEqual(['Points', 'MVP', 'Best week', 'Nemesis', 'Award']);
+        expect(t.facts.map(f => f[0])).toEqual(['Points', 'MVP', 'Best week', 'Nemesis']);   // no award won
         expect(t.facts[3][1]).toBe('Bo Ray (3–9–2)');   // ties shown, as on the slide
         expect(t.serial).toBe('CC-2025-0005-LS');
+        const won = ss.ticketFacts(story({ awards: [{ title: 'Win Machine', mine: true, winners: [] }, { title: 'Captain Clutch', mine: true, winners: [] }] }));
+        expect(won.facts.find(f => f[0] === 'Awards')).toEqual(['Awards', 'Win Machine, Captain Clutch']);
     });
 });

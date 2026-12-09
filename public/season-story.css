@@ -250,15 +250,19 @@
 @keyframes ss-wave { from { transform: skewY(-1.5deg); } to { transform: skewY(1.5deg); } }
 .ss-awd .ss-mascot { right: 6px; top: calc(5.6em + 120px); }
 .ss-awd .ss-body { max-width: calc(100% - 104px); }
-.ss-awlist { margin-top: auto; position: relative; z-index: 2; font-family: var(--ss-mono); }
-.ss-awd-cont .ss-awlist { margin-top: 1.6em; }
+/* The banquet: award, winner pill; the number and what it measured on the right. */
+.ss-banquet { margin-top: auto; position: relative; z-index: 2; font-family: var(--ss-mono); }
+.ss-awd-cont .ss-banquet { margin-top: 1.6em; }
 .ss-awhead { font-weight: 600; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.85; padding-bottom: 0.5em; }
-.ss-awlist ul { list-style: none; margin: 0; padding: 0; }
-.ss-awlist li { border-top: 1px solid var(--ss-ink); padding: 0.55em 0; }
-.ss-awlist li:first-child { border-top-width: 2px; }
-.ss-awlist li div { display: flex; justify-content: space-between; gap: 0.8em; font-size: 0.9rem; }
-.ss-awlist li div span { font-weight: 600; white-space: nowrap; }
-.ss-awlist small { display: block; font-size: 0.8rem; line-height: 1.35; margin-top: 0.2em; }
+.ss-banquet ul { list-style: none; margin: 0; padding: 0; }
+.ss-banquet li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--ss-ink); padding: 0.6em 0; }
+.ss-banquet li:first-child { border-top-width: 2px; }
+.ss-banquet li div { min-width: 0; }
+.ss-banquet li div span { display: block; font: 400 1.15rem/1 var(--ss-display); text-transform: uppercase; }
+.ss-banquet li div b { display: inline-block; margin-top: 4px; font-size: 0.78rem; font-weight: 600; background: var(--ss-ink); color: var(--ss-gold); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.ss-banquet li em { flex-shrink: 0; font: 400 1.6rem/1 var(--ss-display); font-style: normal; text-align: right; white-space: nowrap; }
+.ss-banquet li em small { display: block; font: 400 0.75rem/1.2 var(--ss-mono); margin-top: 3px; opacity: .85; }
+.ss-banquet li.ss-me { background: rgba(20, 23, 43, .12); margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 6px; }
 .ss-awd .ss-body { font-weight: 600; }
 
 /* 11 · National champion */
@@ -307,8 +311,8 @@
 
 /* A big league's awards list can outgrow the phone; the player adds this when
    a slide's content overflows, and it trades size for fit. */
-.ss-slide.ss-tight .ss-awlist li { padding: 0.35em 0; }
-.ss-slide.ss-tight .ss-awlist li div { font-size: 0.8rem; }
-.ss-slide.ss-tight .ss-awlist small { font-size: 0.72rem; line-height: 1.25; }
+.ss-slide.ss-tight .ss-banquet li { padding: 0.4em 0; }
+.ss-slide.ss-tight .ss-banquet li em { font-size: 1.3rem; }
 .ss-slide.ss-tight .ss-box td { padding: 0.35em 0; }
 .ss-slide.ss-tight .ss-mascot { display: none; }
+

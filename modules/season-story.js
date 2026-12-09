@@ -3,7 +3,7 @@
 // on: that module decides WHEN the recap is ready and the headline numbers;
 // this one adds the league-relative pieces the story draws — the standings
 // ladder, the season as weekly bars, the draft in hindsight, the Captain
-// report card, the week-by-week nemesis, one award per manager, and who
+// report card, the head-to-head nemesis, the league award banquet, and who
 // rostered the national champion.
 //
 // Every piece is null when its data is missing (no draft stored, no Captain
@@ -79,7 +79,7 @@ function profile(u, season, champTeamId) {
     if (!s) return null;
     const weekly = s.weeklyScore || [];
     const regular = {}, coreWeeks = {}, teamPts = {};
-    let post = 0, total = 0;
+    let post = 0, total = 0, wins = 0, losses = 0;
     weekly.forEach(e => {
         total += e.score || 0;
         const W = effWeek(e);
@@ -89,6 +89,8 @@ function profile(u, season, champTeamId) {
             if ((e.scoreByTeam || []).length >= CORE_WEEK_MIN_TEAMS) coreWeeks[W] = regular[W];
         }
         (e.scoreByTeam || []).forEach(st => {
+            // Every win scores at least a point, so 0 is a loss.
+            if (W < POSTSEASON_WEEK) { if ((st.score || 0) > 0) wins++; else losses++; }
             const k = st.teamId != null ? Number(st.teamId) : st.team;
             const t = teamPts[k] || (teamPts[k] = { teamId: st.teamId, school: st.team, score: 0 });
             t.score += st.score || 0;
@@ -106,58 +108,49 @@ function profile(u, season, champTeamId) {
         bestLabel: bestW ? 'Week ' + bestW : '',
         champPts: champ ? round(champ.score) : null,
         topShare: teams.length && total > 0 ? { school: teams[0].school, pct: Math.round(teams[0].score / total * 100) } : null,
-        latePts: null, fast: null, closer: null
+        latePts: null, firstPick: null, wins, losses,
+        capBonus: round(weekly.reduce((t, e) => t + (e.captainBonus || 0), 0)),
+        h2hW: weekly.filter(e => e.h2hResult === 'W' && effWeek(e) < POSTSEASON_WEEK).length
     };
 }
 
-// ---- Awards. Each manager gets at most one, handed out in this order to the
-// best manager still without one. Every description names what was measured,
-// the number, and where it ranked in the league ("the 2nd-most …"), so it
-// explains itself to someone who did not win it, and never claims a league
-// best that someone else holds (the Bowl Season Hero who is 2nd also names
-// the manager who led, whom the postseason slide already mentioned).
-const AWARDS = [
-    { key: 'champ', title: 'Rode the Champ', metric: (p) => p.champPts,
-      desc: (p, r, ctx) => `Drafted ${ctx.champSchool}, the national champion: ${p.champPts} pts from them.` },
-    { key: 'bigweek', title: 'Biggest Week', metric: (p) => p.best, sup: 'best', noun: 'single week', lead: true,
-      detail: (p) => `${p.best} pts, in ${p.bestLabel}` },
-    { key: 'boom', title: 'Boom or Bust', metric: (p) => p.best != null ? p.best - p.worst : null, sup: 'widest', noun: 'week-to-week swing',
-      detail: (p) => `worst week ${p.worst} pts, best week ${p.best}` },
-    { key: 'bowl', title: 'Bowl Season Hero', metric: (p) => p.post, sup: 'most', noun: 'bowl and CFP points', lead: true,
-      detail: (p) => `${p.post}` },
-    { key: 'oneteam', title: 'One-Team Band', metric: (p) => p.topShare ? p.topShare.pct : null, sup: 'biggest', noun: 'one-team share',
-      detail: (p, ctx, you) => `${p.topShare.pct}% of ${you ? 'your' : 'their'} season came from ${p.topShare.school}` },
-    { key: 'bench', title: 'Bench Mob', metric: (p) => p.latePts, sup: 'most', noun: 'points from late-round picks', lead: true,
-      detail: (p, ctx) => `${p.latePts} from Rounds ${ctx.lateFrom}–${ctx.rounds}, the back half of the draft` },
-    { key: 'fast', title: 'Fast Start', metric: (p) => p.fast, sup: 'most', noun: 'points over Weeks 1–4', lead: true,
-      detail: (p) => `${p.fast}` },
-    { key: 'closer', title: 'Strong Finish', metric: (p) => p.closer, sup: 'most', noun: 'points over the last four regular-season weeks', lead: true,
-      detail: (p) => `${p.closer}` },
-    { key: 'steady', title: 'Mr. Consistent', metric: (p) => p.best != null ? -(p.best - p.worst) : null, sup: 'steadiest', noun: 'season',
-      detail: (p) => `every full week between ${p.worst} and ${p.best} pts` }
+// ---- The banquet: a fixed set of league awards, each to the league's #1 at
+// it (ties share it). Nobody is promised one; some managers win two. An award
+// nobody can win this season (Captain or H2H off, no draft stored) is left out.
+//   metric    higher wins; null = not eligible
+//   positive  nobody wins it at 0 (a league with Captain off has no Captain Clutch)
+//   tag     one short line under the number: what was measured
+const BANQUET = [
+    { key: 'jackpot', title: 'Hit the Jackpot', metric: (p) => p.teams.length ? p.teams[0].score : null, positive: true,
+      tag: (p) => `${p.teams[0].school}, best single team`, stat: (p) => `${p.teams[0].score} pts` },
+    { key: 'late', title: 'Late-Round Genius', metric: (p) => p.latePts, positive: true,
+      tag: (p, ctx) => `Rounds ${ctx.lateFrom}–${ctx.rounds} picks`, stat: (p) => `${p.latePts} pts` },
+    { key: 'flop', title: 'First-Round Flop', metric: (p) => p.firstPick ? -p.firstPick.score : null,
+      tag: (p) => `${p.firstPick.school}, Round 1`, stat: (p) => `${p.firstPick.score} pts` },
+    { key: 'wins', title: 'Win Machine', metric: (p) => p.wins, positive: true,
+      tag: () => 'Most team wins', stat: (p) => `${p.wins} W` },
+    { key: 'losses', title: 'Loss Column', metric: (p) => p.losses, positive: true,
+      tag: () => 'Most team losses', stat: (p) => `${p.losses} L` },
+    { key: 'front', title: 'Front Runner', metric: (p) => p.firstWeeks, positive: true,
+      tag: () => 'Weeks in 1st place', stat: (p) => `${p.firstWeeks} wks` },
+    { key: 'basement', title: 'Basement Dweller', metric: (p) => p.lastWeeks, positive: true,
+      tag: () => 'Weeks in last place', stat: (p) => `${p.lastWeeks} wks` },
+    { key: 'captain', title: 'Captain Clutch', metric: (p) => p.capBonus, positive: true,
+      tag: () => 'Most Captain bonus pts', stat: (p) => `+${p.capBonus}` },
+    { key: 'h2h', title: 'Head-to-Head King', metric: (p) => p.h2hW, positive: true,
+      tag: () => 'Most H2H wins', stat: (p) => `${p.h2hW} W` }
 ];
-const rankWord = (r) => r === 1 ? 'The ' : `The ${r}${ordinalSuffix(r)}-`;
-function awardDesc(a, p, rank, ctx, you, leader) {
-    if (a.desc) return a.desc(p, rank, ctx, you);
-    const tail = rank > 1 && a.lead && leader ? ` (${leader.name} had ${leader.v})` : '';
-    return `${rankWord(rank)}${a.sup} ${a.noun} in the league: ${a.detail(p, ctx, you)}${tail}.`;
-}
 
-function handOutAwards(profiles, ctx, meId) {
-    const winners = {};
-    AWARDS.forEach((a, order) => {
-        const scored = profiles.map(p => ({ p, v: a.metric(p) }))
-            .filter(x => x.v != null && Number.isFinite(x.v) && (a.key === 'steady' || x.v > 0));
-        if (!scored.length) return;
-        const open = scored.filter(x => !winners[x.p.id]).sort((x, y) => y.v - x.v);
-        if (!open.length) return;
-        const w = open[0];
-        const rank = 1 + scored.filter(x => x.v > w.v).length;
-        const top = scored.slice().sort((x, y) => y.v - x.v)[0];
-        winners[w.p.id] = { key: a.key, order, title: a.title, name: w.p.name, rank,
-            desc: awardDesc(a, w.p, rank, ctx, w.p.id === meId, { name: top.p.name, v: round(top.v) }) };
-    });
-    return winners;
+function banquet(profiles, ctx, meId) {
+    return BANQUET.map(a => {
+        const scored = profiles.map(p => ({ p, v: a.metric(p) })).filter(x => x.v != null && Number.isFinite(x.v));
+        if (scored.length < 2) return null;
+        const top = Math.max(...scored.map(x => x.v));
+        // A count nobody got off zero (Captain or H2H off, no losses) has no winner.
+        if (a.positive && top <= 0) return null;
+        const winners = scored.filter(x => x.v === top).map(({ p }) => ({ name: p.name, me: p.id === meId, tag: a.tag(p, ctx), stat: a.stat(p) }));
+        return { key: a.key, title: a.title, winners, mine: winners.some(w => w.me) };
+    }).filter(Boolean);
 }
 
 //   recap   — buildFullSeasonRecap()'s result (must be ready)
@@ -177,12 +170,6 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, ga
     profiles.forEach(p => p.weekly.forEach(e => { if ((e.scoreByTeam || []).length) playedSet.add(effWeek(e)); }));
     const regularWeeks = [...playedSet].filter(W => W < POSTSEASON_WEEK).sort((a, b) => a - b);
     const fullWeeks = regularWeeks.filter(W => profiles.filter(p => p.coreWeeks[W] != null).length * 2 > profiles.length);
-    const lastFour = fullWeeks.slice(-4);
-    profiles.forEach(p => {
-        p.fast = round([1, 2, 3, 4].reduce((s, W) => s + (p.regular[W] || 0), 0));
-        p.closer = lastFour.length === 4 ? round(lastFour.reduce((s, W) => s + (p.regular[W] || 0), 0)) : null;
-    });
-
     // ---- Standings ladder, and the best place held along the way.
     const ladder = profiles
         .map(p => ({ name: p.name, total: p.total, me: p === me }))
@@ -194,18 +181,33 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, ga
         const r = rankAt(leagueSeasons, W, me.id);
         if (r && (!peak || r.rank < peak.rank)) peak = { rank: r.rank, tie: r.tie, week: W, place: place(r.rank, r.tie) };
     });
+    // Weeks each manager spent in 1st and in last, in the real standings
+    // (Front Runner, Basement Dweller). Ties count for everyone in them.
+    profiles.forEach(p => { p.firstWeeks = 0; p.lastWeeks = 0; });
+    regularWeeks.forEach(W => {
+        const ranks = profiles.map(p => ({ p, r: (rankAt(leagueSeasons, W, p.id) || {}).rank }));
+        const worst = Math.max(...ranks.map(x => x.r || 0));
+        ranks.forEach(({ p, r }) => {
+            if (r === 1) p.firstWeeks++;
+            if (worst > 1 && r === worst) p.lastWeeks++;
+        });
+    });
 
     // ---- Draft in hindsight: the pick that outscored the most picks you made
     // BEFORE it (steal), and the one outscored by the most you made AFTER it
-    // (reach). Also sets each manager's late-round points for Bench Mob.
+    // (reach). Also sets each manager's last-three-rounds points (Late-Round
+    // Genius) and first-round pick (First-Round Flop).
     let draftStory = null, lateFrom = null;
+    const rounds = (draft && draft.totalRounds) || 10;
     if (draft && Array.isArray(draft.picks) && draft.picks.length) {
-        lateFrom = Math.floor((draft.totalRounds || 10) / 2) + 1;
+        lateFrom = Math.max(2, rounds - 2);
         const ptsFor = (p) => { const m = {}; p.teams.forEach(t => { if (t.teamId != null) m[Number(t.teamId)] = t.score; }); return m; };
         profiles.forEach(p => {
             const pts = ptsFor(p);
             const late = draft.picks.filter(k => String(k.userId) === p.id && k.round >= lateFrom && k.team);
             p.latePts = late.length ? round(late.reduce((s, k) => s + (pts[Number(k.team.id)] || 0), 0)) : null;
+            const first = draft.picks.find(k => String(k.userId) === p.id && k.round === 1 && k.team);
+            p.firstPick = first ? { school: first.team.school, score: round(pts[Number(first.team.id)] || 0) } : null;
         });
         const pts = ptsFor(me);
         const picks = draft.picks
@@ -272,10 +274,7 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, ga
     }
 
     // ---- Awards.
-    const champSchool = recap.champion ? recap.champion.school : 'the champion';
-    const winners = handOutAwards(profiles, { champSchool, lateFrom: lateFrom || 6, rounds: (draft && draft.totalRounds) || 10 }, me.id);
-    const mine = winners[me.id] || null;
-    const others = profiles.filter(p => p !== me && winners[p.id]).map(p => winners[p.id]).sort((a, b) => a.order - b.order);
+    const awards = banquet(profiles, { lateFrom, rounds }, me.id);
 
     // ---- The national champion, and whose roster it was on.
     const ownerP = profiles.filter(p => p.champPts != null).sort((a, b) => b.champPts - a.champPts)[0];
@@ -315,9 +314,9 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, ga
         draft: draftStory,
         captain,
         nemesis,
-        awards: (mine || others.length) ? { mine, others } : null,
+        awards: awards.length ? awards : null,
         champion: { ...recap.champion, owner: ownerP ? { name: ownerP.name, points: ownerP.champPts, me: ownerP === me } : null }
     };
 }
 
-module.exports = { buildSeasonStory, postseasonGameIds, shortBowlName, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName, CORE_WEEK_MIN_TEAMS };
+module.exports = { buildSeasonStory, postseasonGameIds, shortBowlName, banquet, BANQUET, inkOn, hex, displayName, CORE_WEEK_MIN_TEAMS };

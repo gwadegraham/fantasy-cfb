@@ -190,25 +190,32 @@
                 <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Head-to-head, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
         }
 
-        // 10 · Awards. Five others fit beside the pennant; a bigger league
-        // carries the rest onto "continued" slides rather than shrinking the
-        // descriptions that explain each award.
+        // 10 · The banquet: the league's awards and who won each. Your wins
+        // go on the pennant; a shutout says so.
         if (s.awards) {
-            const a = s.awards;
-            const item = (o, i) => `<li class="ss-a-rise"${d(1.1 + i * 0.08)}><div><b>${esc(o.title)}</b><span>${esc(o.name)}</span></div><small>${esc(o.desc)}</small></li>`;
-            const list = (arr, head) => arr.length ? `<div class="ss-awlist"><div class="ss-awhead ss-a-rise"${d(1)}>${head}</div><ul>${arr.map(item).join('')}</ul></div>` : '';
-            const others = a.others || [];
-            const firstN = others.length > 5 ? 4 : 5;
-            out.push({ cls: 'ss-awd ss-halftone', ink: '#14172b', mascot: 'trophy', html: `
+            const aw = s.awards;
+            const won = aw.filter(a => a.mine);
+            const who = (a) => a.winners.length > 2
+                ? (a.mine ? `You &amp; ${a.winners.length - 1} others` : `${a.winners.length}-way tie`)
+                : a.winners.map(w => esc(w.me ? 'You' : w.name)).join(' &amp; ');
+            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.08)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.winners[0].stat)}<small>${esc(a.winners[0].tag)}</small></em></li>`;
+            const list = (arr, head, at) => `<div class="ss-banquet"><div class="ss-awhead ss-a-rise"${d(1)}>${head}</div><ul>${arr.map((a, i) => row(a, i + at)).join('')}</ul></div>`;
+            // Five or fewer fit beside the pennant. More: the first slide is
+            // your result (with the rows you won), the next the whole banquet.
+            const fits = aw.length <= 5;
+            const head = `The ${esc(s.season)} banquet`;
+            out.push({ cls: 'ss-awd ss-halftone', ink: '#14172b', mascot: won.length ? 'trophy' : 'handL', html: `
                 ${kick(next(), 'League awards')}
-                <div class="ss-pennant"><b>${esc(a.mine ? a.mine.title : 'The banquet')}</b></div>
+                <div class="ss-pennant"><b>${won.length === 1 ? esc(won[0].title) : won.length ? `${won.length} awards` : 'Shut out'}</b></div>
                 <div class="ss-mascot ss-a-pop"${d(0.9)}></div>
-                ${a.mine ? `<p class="ss-body ss-a-rise"${d(0.8)}>${esc(a.mine.desc)}</p>` : ''}
-                ${list(others.slice(0, firstN), 'The rest of the league')}` });
-            for (let k = firstN; k < others.length; k += 7) {
+                <p class="ss-body ss-a-rise"${d(0.8)}>${won.length
+                    ? `You took home ${['one', 'two', 'three', 'four'][won.length - 1] || won.length} of the league's ${aw.length} awards.`
+                    : `No hardware this year. ${aw.length} awards, none with your name on them.`}</p>
+                ${fits ? list(aw, head, 0) : won.length ? list(won, 'Your hardware', 0) : ''}` });
+            if (!fits) {
                 out.push({ cls: 'ss-awd ss-awd-cont ss-halftone', ink: '#14172b', html: `
-                    ${kick(next(), 'League awards, continued')}
-                    ${list(others.slice(k, k + 7), 'The rest of the league')}` });
+                    ${kick(next(), 'The banquet')}
+                    ${list(aw, head, 0)}` });
             }
         }
 
@@ -274,7 +281,8 @@
         if (s.bestWeek && s.bestWeek.week) facts.push(['Best week', `Week ${s.bestWeek.week} · ${s.bestWeek.score} pts`]);
         if (s.draft && s.draft.steal) facts.push(['Steal', `${s.draft.steal.school}, Rd ${s.draft.steal.round}`]);
         if (s.nemesis && s.nemesis.beatYou) facts.push(['Nemesis', `${s.nemesis.top.name} (${s.nemesis.top.w}–${s.nemesis.top.l}${s.nemesis.top.t ? '–' + s.nemesis.top.t : ''})`]);
-        if (s.awards && s.awards.mine) facts.push(['Award', s.awards.mine.title]);
+        const myAwards = (s.awards || []).filter(a => a.mine).map(a => a.title);
+        if (myAwards.length) facts.push([myAwards.length > 1 ? 'Awards' : 'Award', myAwards.join(', ')]);
         const st = s.standing || {};
         const initials = String(s.franchise || '').split(/\s+/).map(w => w[0] || '').join('').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'CC';
         return {
