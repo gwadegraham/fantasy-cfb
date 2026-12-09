@@ -78,11 +78,23 @@
 
     <div class="sb-weeks" id="week-strip" role="group" aria-label="Week"></div>
 
+    <!-- The sticky wrapper around the chip row. -->
+    <div class="sb-filter-bar">
     <!-- One row that scrolls sideways rather than wrapping: wrapping cost a
          whole extra line on every phone, and the chips are the one control
          people reach for mid-slate. -->
     <div class="sb-filters" role="group" aria-label="Filter games">
         <%# No chip starts lit: which one is on depends on the slate (scoreboard.js defaultFilter). %>
+        <%# Postseason only, first in the row: which half of the bowl season to
+            show. Toggles, not a single choice like the chips after them:
+            neither lit is the whole postseason, and either one combines with
+            All / My teams / etc. Hidden on every regular week (scoreboard.js
+            renderPostFilter). The wrapper is display:contents, so the two
+            pills sit in this row as if they were its own children. %>
+        <span class="sb-post-filters" role="group" aria-label="Postseason games" hidden>
+            <button type="button" class="sb-post-chip" data-post="bowl" aria-pressed="false">Bowls</button>
+            <button type="button" class="sb-post-chip" data-post="playoff" aria-pressed="false">Playoffs</button>
+        </span>
         <button type="button" class="sb-chip" data-filter="all" aria-pressed="false">All</button>
         <button type="button" class="sb-chip" data-filter="mine" aria-pressed="false">My teams</button>
         <button type="button" class="sb-chip" data-filter="league" aria-pressed="false">My league</button>
@@ -90,6 +102,7 @@
         <select class="sb-conf" id="conf-filter" aria-label="Conference">
             <option value="">Conference</option>
         </select>
+    </div>
     </div>
 
     <div id="scoreboard-content">

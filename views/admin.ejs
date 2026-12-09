@@ -216,6 +216,23 @@
             </div>
             <div class="function-container">
                 <div class="button-container">
+                    <button onclick="displayCfpScheduleContainer()">
+                        <i class="fa-solid fa-calendar-check" style="padding-right: 5px;"></i>
+                        CFP Schedule
+                    </button>
+                </div>
+                <div class="sub-container" cfp-schedule-container style="display: none">
+                    <p class="function-description">Bowl, kickoff (Eastern), venue and TV for the quarterfinals, semifinals and title game. CFBD lists those games only once both teams are known; until then the CFP Bracket page and Scores → Postseason draw them from here. Once CFBD lists a game, its real listing takes over. The bowl name has to match CFBD's notes ("Fiesta Bowl", "National Championship"), since that is how the real game is recognised.</p>
+                    <form id="cfp-schedule-form">
+                        <div><select cfp-schedule-season season-options></select></div>
+                        <div id="cfp-schedule-rows" class="cfp-schedule-rows"></div>
+                        <div><button type="submit">Save schedule</button></div>
+                    </form>
+                    <div id="cfp-schedule-results" class="cfp-odds-results"></div>
+                </div>
+            </div>
+            <div class="function-container">
+                <div class="button-container">
                     <button onclick="displayRecruitRankingsContainer()">
                         <i class="fa-solid fa-download" style="padding-right: 5px;"></i>
                         Retrieve Recruiting Rankings

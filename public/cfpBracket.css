@@ -188,13 +188,22 @@ html.cfp-page, .cfp-page body {
 
 .cfp-matchup-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 2px 8px;
     padding: 6px 10px;
     background: var(--cc-surface-2);
     border-bottom: 1px solid var(--cc-border);
 }
+/* Neither piece breaks inside itself: in a narrow desktop column a dated
+   quarterfinal ("Jan 1 · 3:00 PM CT" + "+6 pts (+6 bye bonus)") doesn't fit on
+   one line, and the points label moves under the date, right-aligned, rather
+   than both halves wrapping mid-phrase. */
+.cfp-matchup-header .cfp-pill { white-space: nowrap; }
 .cfp-matchup-pts {
+    margin-left: auto;
+    white-space: nowrap;
     font-size: 0.7rem;
     font-weight: 600;
     color: var(--cc-success);
@@ -431,7 +440,6 @@ html.cfp-page, .cfp-page body {
     border: 1px solid var(--cc-border);
     border-radius: var(--cc-r-md);
     overflow: hidden;
-    border-top: 3px solid var(--owner-color, var(--cc-interactive));
 }
 .cfp-franchise-header {
     display: flex;
@@ -763,16 +771,103 @@ html.cfp-page, .cfp-page body {
     color: var(--cc-muted);
 }
 
-/* ---- Mobile linear layout ---- */
+/* ---- Phone layout: round tabs (below 960px) ---- */
 .cfp-bracket-linear {
     display: none;
 }
 
 .cfp-round-section {
-    display: flex;
+    display: none;
     flex-direction: column;
     gap: 10px;
 }
+.cfp-round-section.active { display: flex; }
+
+.cfp-mine {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    background: var(--cc-surface);
+    border: 1px solid var(--cc-border);
+    border-radius: var(--cc-r-md);
+    color: var(--cc-text);
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+}
+.cfp-mine-avatar {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    border-radius: 50%;
+    object-fit: cover;
+}
+.cfp-mine-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cfp-mine-label { font-weight: 600; font-size: 0.9rem; }
+.cfp-mine-alive {
+    font-size: 0.75rem;
+    color: var(--cc-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cfp-mine-pts {
+    font-family: 'Graduate', serif;
+    font-size: 0.95rem;
+    color: var(--cc-success);
+    text-align: right;
+    line-height: 1.1;
+}
+.cfp-mine-pts small {
+    display: block;
+    font-family: 'Poppins', sans-serif;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--cc-muted);
+}
+.cfp-mine .fa-chevron-right { color: var(--cc-muted); font-size: 0.75rem; }
+
+.cfp-round-tabs {
+    display: flex;
+    gap: 6px;
+    margin: 0 0 14px;
+}
+.cfp-round-tab {
+    flex: 1;
+    min-height: 40px;
+    padding: 0 8px;
+    white-space: nowrap;
+    border-radius: var(--cc-r-pill);
+    border: 1px solid var(--cc-border);
+    background: transparent;
+    color: var(--cc-muted);
+    font: 600 0.75rem 'Poppins', sans-serif;
+    cursor: pointer;
+}
+.cfp-round-tab.active {
+    background: var(--cc-interactive);
+    border-color: var(--cc-interactive);
+    color: #fff;
+}
+
+.cfp-more-below {
+    margin: 14px 0 4px;
+    padding-top: 12px;
+    border-top: 1px solid var(--cc-border);
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--cc-muted);
+}
+.cfp-more-below a {
+    color: var(--cc-interactive);
+    font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+}
+.cfp-more-dot { margin: 0 6px; }
 .cfp-bracket-linear .cfp-matchup {
     width: 100%;
 }
@@ -784,14 +879,8 @@ html.cfp-page, .cfp-page body {
 
 /* ---- Responsive tweaks ---- */
 @media (max-width: 959px) {
-    .cfp-bracket-grid {
-        transform: scale(0.85);
-        transform-origin: top left;
-        min-width: 1020px;
-    }
-    .cfp-bracket-wrap {
-        max-height: 620px;
-    }
+    .cfp-bracket-wrap { display: none; }
+    .cfp-bracket-linear { display: block; }
 }
 /* ---- Stakes desktop/mobile split ---- */
 .cfp-stakes-mobile { display: none; }

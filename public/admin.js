@@ -1655,6 +1655,100 @@ function displayTeamContainer() { toggleSub('calculate-team-score-container'); }
 function displayRankingsContainer() { toggleSub('rankings-container'); }
 
 function displayRecruitRankingsContainer() { toggleSub('recruit-rankings-container'); }
+
+// --- CFP schedule (QF / SF / title game, hand-entered) ----------------------
+// One row per slot, filled from GET /playoffs/cfp-schedule/:season. Saving
+// sends every row; a row left blank is removed. See models/cfpSchedule.js.
+function displayCfpScheduleContainer() { toggleSub('cfp-schedule-container'); loadCfpSchedule(); }
+
+// The dropdown opens on its "Season" prompt like every admin form; this one
+// starts on the active season instead, so the rows below it say which year
+// they are.
+function cfpScheduleSeason() {
+    var el = document.querySelector('[cfp-schedule-season]');
+    if (el && !el.value && window.APP_YEAR) el.value = String(window.APP_YEAR);
+    return (el && el.value) || (window.APP_YEAR ? String(window.APP_YEAR) : '');
+}
+
+// Save is off until the rows for the chosen season are on screen, and the
+// rows carry the season they were loaded for: saving an empty box (still
+// loading, or a failed load) would clear the schedule, and a slow response for
+// a season since switched away from would file its rows under the wrong year.
+var cfpScheduleLoadSeq = 0;
+function cfpScheduleSaveEnabled(on) {
+    var btn = document.querySelector('#cfp-schedule-form button[type="submit"]');
+    if (btn) btn.disabled = !on;
+}
+
+async function loadCfpSchedule() {
+    var box = document.getElementById('cfp-schedule-rows');
+    var season = cfpScheduleSeason();
+    if (!box || !season) return;
+    var seq = ++cfpScheduleLoadSeq;
+    cfpScheduleSaveEnabled(false);
+    box.removeAttribute('data-season');
+    box.textContent = 'Loading…';
+    try {
+        var res = await fetch('/playoffs/cfp-schedule/' + encodeURIComponent(season), { headers: { 'Accept': 'application/json' } });
+        var data = await res.json();
+        if (seq !== cfpScheduleLoadSeq) return;
+        if (!res.ok) throw new Error((data && data.message) || res.status);
+        var esc = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+        box.innerHTML = data.slots.map(function (r) {
+            return '<fieldset class="cfp-schedule-row" data-slot="' + esc(r.slot) + '">' +
+                '<legend>' + esc(r.label) + '</legend>' +
+                '<input type="text" data-f="bowlName" placeholder="Bowl (e.g. Fiesta Bowl)" value="' + esc(r.bowlName) + '">' +
+                '<input type="date" data-f="date" aria-label="Date (Eastern)" value="' + esc(r.date) + '">' +
+                '<input type="time" data-f="time" aria-label="Kickoff (Eastern)" value="' + esc(r.time) + '">' +
+                '<input type="text" data-f="venue" placeholder="Venue" value="' + esc(r.venue) + '">' +
+                '<input type="text" data-f="outlet" placeholder="TV (e.g. ESPN)" value="' + esc(r.outlet) + '">' +
+                '</fieldset>';
+        }).join('');
+        box.setAttribute('data-season', String(data.season));
+        cfpScheduleSaveEnabled(true);
+    } catch (err) {
+        if (seq !== cfpScheduleLoadSeq) return;
+        box.textContent = 'Could not load the schedule: ' + err.message;
+    }
+}
+
+(function () {
+    var form = document.getElementById('cfp-schedule-form');
+    if (!form) return;
+    var seasonEl = document.querySelector('[cfp-schedule-season]');
+    if (seasonEl) seasonEl.addEventListener('change', loadCfpSchedule);
+    form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var box = document.getElementById('cfp-schedule-rows');
+        var season = box && box.getAttribute('data-season');
+        if (!season || season !== cfpScheduleSeason()) return;
+        var slots = Array.prototype.map.call(form.querySelectorAll('.cfp-schedule-row'), function (row) {
+            var out = { slot: row.getAttribute('data-slot') };
+            row.querySelectorAll('[data-f]').forEach(function (input) { out[input.getAttribute('data-f')] = input.value; });
+            return out;
+        });
+        var results = document.getElementById('cfp-schedule-results');
+        block_screen();
+        try {
+            var res = await fetch('/playoffs/cfp-schedule/' + encodeURIComponent(season), {
+                method: 'PUT',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slots: slots })
+            });
+            var data = await res.json();
+            if (!res.ok) throw new Error((data && data.message) || res.status);
+            successToast.options.text = 'CFP schedule saved for ' + season + ': ' + data.saved + ' games';
+            successToast.showToast();
+            if (results) results.textContent = data.saved + ' games saved.';
+        } catch (err) {
+            failToast.options.text = 'CFP schedule failed: ' + err.message;
+            failToast.showToast();
+            if (results) results.textContent = err.message;
+        } finally {
+            unblock_screen();
+        }
+    });
+})();
 function displayTeamRecordsContainer() { toggleSub('team-records-container'); }
 function displayRefreshTeamsContainer() { toggleSub('refresh-teams-container'); }
 function displayGamesContainer() { toggleSub('games-container'); }

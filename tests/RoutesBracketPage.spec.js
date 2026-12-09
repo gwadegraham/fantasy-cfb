@@ -18,6 +18,7 @@ const express = require('express');
 const request = require('supertest');
 const { useMongo, mirrorUsers } = require('./helpers/mongo');
 const CfpBracket = require('../models/cfpBracket');
+const CfpSchedule = require('../models/cfpSchedule');
 const Game = require('../models/game');
 const Team = require('../models/team');
 const Ranking = require('../models/ranking');
@@ -500,5 +501,192 @@ describe('firstRoundHost', () => {
     });
     test('without seeds, the second slot (the old rule)', () => {
         expect(firstRoundHost([{ school: 'A' }, { school: 'B' }]).school).toBe('B');
+    });
+});
+
+// The card draws teams[0] on top and teams[1] below. The home team, the better
+// seed, belongs on the bottom (Graham, 7 Dec 2026); CFBD lists it first.
+describe('home team on the bottom', () => {
+    beforeEach(async () => {
+        await seedCommon();
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON }));
+    });
+
+    test('every fully seeded game lists the better seed second', async () => {
+        const res = await get(GRAHAM);
+        const both = res.body.games.filter(g => g.teams.length === 2 && g.teams.every(t => t && t.seed != null));
+        expect(both.length).toBeGreaterThan(0);
+        both.forEach(g => expect(g.teams[1].seed).toBeLessThan(g.teams[0].seed));
+    });
+});
+
+describe('homeOnBottom', () => {
+    const { homeOnBottom } = require('../routes/playoffs');
+    test('flips CFBD order, keeps an already-correct one', () => {
+        expect(homeOnBottom([{ seed: 5 }, { seed: 12 }]).map(t => t.seed)).toEqual([12, 5]);
+        expect(homeOnBottom([{ seed: 12 }, { seed: 5 }]).map(t => t.seed)).toEqual([12, 5]);
+    });
+    test('a bye team waiting on a TBD opponent sits on the bottom', () => {
+        const bye = { seed: 1, firstRoundBye: true };
+        expect(homeOnBottom([bye, null])).toEqual([null, bye]);
+        expect(homeOnBottom([bye])).toEqual([null, bye]);
+    });
+    test('unseeded or one non-bye team: stored order', () => {
+        expect(homeOnBottom([{ school: 'A' }, { school: 'B' }]).map(t => t.school)).toEqual(['A', 'B']);
+        expect(homeOnBottom([{ seed: 6 }, null])).toEqual([{ seed: 6 }, null]);
+        expect(homeOnBottom(undefined)).toEqual([]);
+    });
+});
+
+// Selection day: CFBD has game ids for the four first-round games only, so the
+// stored bracket has nothing else (Dec 2026). The page drew three empty
+// columns and never showed the four bye teams.
+describe('selection-day bracket (first round only)', () => {
+    beforeEach(async () => {
+        await seedCommon();
+        const frOnly = derived.games.filter(g => g.round === 'first_round');
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON, games: frOnly, champion: null }));
+    });
+
+    test('every round is drawn, with the bye teams in the quarterfinals', async () => {
+        const res = await get(GRAHAM);
+        const count = r => res.body.games.filter(g => g.round === r).length;
+        expect([count('first_round'), count('quarterfinal'), count('semifinal'), count('championship')]).toEqual([4, 4, 2, 1]);
+        const qfs = res.body.games.filter(g => g.round === 'quarterfinal').sort((a, b) => a.roundOrder - b.roundOrder);
+        expect(qfs.map(g => g.teams[1].seed)).toEqual([1, 4, 2, 3]);
+        qfs.forEach(g => {
+            expect(g.teams[0]).toBeNull();
+            expect(g.teams[1].school).toBe(bySeed(res.body, g.teams[1].seed).school);
+        });
+    });
+
+    test('each first-round game lines up with the quarterfinal it feeds', async () => {
+        const res = await get(GRAHAM);
+        const fr = res.body.games.filter(g => g.round === 'first_round').sort((a, b) => a.roundOrder - b.roundOrder);
+        expect(fr.map(g => g.teams.map(t => t.seed))).toEqual([[9, 8], [12, 5], [10, 7], [11, 6]]);
+    });
+});
+
+describe('fillBracketSlots', () => {
+    const { fillBracketSlots } = require('../routes/playoffs');
+    test('a complete bracket keeps every stored game and adds none', () => {
+        const out = fillBracketSlots(derived.games, derived.participants);
+        expect(out).toHaveLength(derived.games.length);
+        expect(out.every(g => g.gameId != null)).toBe(true);
+    });
+    // Review finding on #681: CFBD can give a semifinal its game id before the
+    // quarterfinals are played. With no seeds to match, it was drawn as a third
+    // semifinal beside two placeholders.
+    test('a scheduled semifinal with both teams TBD takes its own slot', () => {
+        const early = derived.games.filter(g => g.round === 'first_round' || g.round === 'quarterfinal');
+        const games = early.concat([
+            { gameId: 998, round: 'semifinal', bracketSlot: 'SF2', roundOrder: 3, teams: [] },
+            { gameId: 999, round: 'semifinal', bracketSlot: 'SF1', roundOrder: 3, teams: [] }
+        ]);
+        const sfs = fillBracketSlots(games, derived.participants).filter(g => g.round === 'semifinal');
+        expect(sfs.map(g => [g.gameId, g.roundOrder])).toEqual([[999, 1], [998, 2]]);
+    });
+});
+
+// The hand-entered QF / SF / title-game schedule (models/cfpSchedule.js) on
+// the placeholder slots, and the admin routes that read and write it.
+describe('the hand-entered CFP schedule', () => {
+    const QF1_AT = new Date('2026-01-01T21:00:00Z');
+    beforeEach(async () => {
+        await seedCommon();
+        const frOnly = derived.games.filter(g => g.round === 'first_round');
+        await CfpBracket.create(Object.assign({}, derived, { season: SEASON, games: frOnly, champion: null }));
+    });
+    const schedule = () => CfpSchedule.create({ season: SEASON, slots: [
+        { slot: 'QF1', bowlName: 'Peach Bowl', startDate: QF1_AT, venue: 'Mercedes-Benz Stadium', outlet: 'ABC/ESPN' },
+        { slot: 'CH', bowlName: 'National Championship', startDate: new Date('2026-01-20T00:30:00Z'), venue: 'Hard Rock Stadium' }
+    ] });
+
+    test('a placeholder slot carries its bowl, kickoff, venue and TV — and stays unlinked', async () => {
+        await schedule();
+        const res = await get(GRAHAM);
+        const qf1 = res.body.games.find(g => g.round === 'quarterfinal' && g.roundOrder === 1);
+        expect(qf1.gameId).toBeNull();
+        expect(qf1.game).toBeNull();
+        expect(qf1.bowlName).toBe('Peach Bowl');
+        expect(qf1.scheduled).toEqual({ startDate: QF1_AT.toISOString(), venue: 'Mercedes-Benz Stadium', outlet: 'ABC/ESPN' });
+        const ch = res.body.games.find(g => g.round === 'championship');
+        expect(ch.scheduled.venue).toBe('Hard Rock Stadium');
+        // A slot with nothing entered draws as before.
+        const qf2 = res.body.games.find(g => g.round === 'quarterfinal' && g.roundOrder === 2);
+        expect(qf2.scheduled).toBeNull();
+        expect(qf2.bowlName).toBeNull();
+    });
+
+    test('a first-round winner moves up into its quarterfinal once final', async () => {
+        await schedule();
+        await Game.insertMany(gameDocsThrough('first_round'));
+        const res = await get(GRAHAM);
+        const fr = derived.games.find(g => g.round === 'first_round' && g.teams.some(t => t.seed === 8));
+        const winner = RESULTS[fr.bracketSlot];
+        const qf1 = res.body.games.find(g => g.round === 'quarterfinal' && g.roundOrder === 1);
+        expect(qf1.teams.map(t => t && t.school)).toEqual([winner, bySeed(res.body, 1).school]);
+        // Enriched like any team on the page.
+        expect(qf1.teams[0].logos).toEqual([`http://x/${idOf[winner]}.png`]);
+    });
+
+    test('no schedule on file: no scheduled block anywhere', async () => {
+        const res = await get(GRAHAM);
+        expect(res.body.games.every(g => g.scheduled === null)).toBe(true);
+    });
+
+    test('PUT stores it; GET hands back every slot in Eastern time', async () => {
+        const put = await request(app).put(`/playoffs/cfp-schedule/${SEASON}`).send({ slots: [
+            { slot: 'QF3', bowlName: 'Fiesta Bowl', date: '2025-12-30', time: '19:30', venue: 'State Farm Stadium', outlet: 'TNT' },
+            { slot: 'SF1', bowlName: '', date: '', time: '', venue: '', outlet: '' }
+        ] });
+        expect(put.status).toBe(200);
+        expect(put.body.saved).toBe(1);
+        const doc = await CfpSchedule.findOne({ season: SEASON }).lean();
+        expect(doc.slots[0].startDate.toISOString()).toBe('2025-12-31T00:30:00.000Z');
+
+        const res = await request(app).get(`/playoffs/cfp-schedule/${SEASON}`);
+        expect(res.body.slots.map(r => r.slot)).toEqual(['QF1', 'QF2', 'QF3', 'QF4', 'SF1', 'SF2', 'CH']);
+        expect(res.body.slots[2]).toEqual({ slot: 'QF3', label: 'Quarterfinal · 2 seed vs 7/10 winner',
+            bowlName: 'Fiesta Bowl', date: '2025-12-30', time: '19:30', venue: 'State Farm Stadium', outlet: 'TNT' });
+        expect(res.body.slots[0]).toMatchObject({ bowlName: '', date: '', time: '' });
+    });
+
+    test('PUT replaces the whole schedule: a cleared row is removed', async () => {
+        await schedule();
+        await request(app).put(`/playoffs/cfp-schedule/${SEASON}`).send({ slots: [{ slot: 'CH', bowlName: 'National Championship' }] });
+        const doc = await CfpSchedule.findOne({ season: SEASON }).lean();
+        expect(doc.slots.map(e => e.slot)).toEqual(['CH']);
+    });
+
+    test('a bad kickoff is a 400 and saves nothing', async () => {
+        await schedule();
+        const put = await request(app).put(`/playoffs/cfp-schedule/${SEASON}`).send({ slots: [
+            { slot: 'QF1', bowlName: 'Peach Bowl', date: '2026-01-01', time: '' }] });
+        expect(put.status).toBe(400);
+        expect(put.body.message).toMatch(/QF1/);
+        const doc = await CfpSchedule.findOne({ season: SEASON }).lean();
+        expect(doc.slots).toHaveLength(2);
+    });
+
+    test('a PUT without a slots array is a 400 and clears nothing', async () => {
+        await schedule();
+        for (const body of [{}, { slots: 'x' }]) {
+            const put = await request(app).put(`/playoffs/cfp-schedule/${SEASON}`).send(body);
+            expect(put.status).toBe(400);
+        }
+        expect((await CfpSchedule.findOne({ season: SEASON }).lean()).slots).toHaveLength(2);
+    });
+
+    test('a kickoff in the wrong year is a 400', async () => {
+        const put = await request(app).put(`/playoffs/cfp-schedule/${SEASON}`).send({ slots: [
+            { slot: 'CH', bowlName: 'National Championship', date: '2025-01-19', time: '19:30' }] });
+        expect(put.status).toBe(400);
+        expect(put.body.message).toMatch(/isn't in the 2025 postseason/);
+    });
+
+    test('a malformed season is a 400 either way', async () => {
+        expect((await request(app).get('/playoffs/cfp-schedule/20x5')).status).toBe(400);
+        expect((await request(app).put('/playoffs/cfp-schedule/20x5').send({ slots: [] })).status).toBe(400);
     });
 });

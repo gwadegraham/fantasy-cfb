@@ -335,3 +335,192 @@ describe('failures', () => {
         expect(el.textContent).toContain('No rankings available to project bracket');
     });
 });
+
+// A slot CFBD hasn't listed yet, drawn from the hand-entered schedule
+// (models/cfpSchedule.js): date, venue and TV where a real game's go, but no
+// link and no live state.
+describe('a scheduled placeholder slot', () => {
+    function withPlaceholder(scheduled, bowlName) {
+        const body = payload();
+        body.games = body.games.filter(g => g.round !== 'semifinal').concat([{
+            gameId: null, round: 'semifinal', bracketSlot: 'SF1', roundOrder: 1,
+            bowlName, projectedVenue: null, feedsFrom: null, teams: [], game: null, scheduled
+        }]);
+        return body;
+    }
+    const card = (root) => root.querySelector('.cfp-matchup[data-slot="SF1"]');
+
+    test('shows the kickoff date, bowl, venue and TV', async () => {
+        const root = await renderPage(withPlaceholder(
+            { startDate: '2026-01-15T00:30:00.000Z', venue: 'Hard Rock Stadium', outlet: 'TNT/truTV' }, 'Orange Bowl'));
+        const c = card(root);
+        expect(c.querySelector('.cfp-pill.cfp-scheduled').textContent).toBe('Jan 14 · 6:30 PM CT');
+        expect(c.querySelector('.cfp-game-bowl').textContent).toBe('Orange Bowl');
+        expect(c.querySelector('.cfp-game-venue').textContent).toBe('Hard Rock Stadium');
+        expect(c.querySelector('.cfp-game-outlet').textContent.trim()).toBe('TNT/truTV');
+        expect(c.classList.contains('cfp-matchup-clickable')).toBe(false);
+        expect(c.getAttribute('onclick')).toBeNull();
+    });
+
+    test('a venue that only repeats the bowl name is not printed twice', async () => {
+        const root = await renderPage(withPlaceholder(
+            { startDate: '2026-01-02T01:00:00.000Z', venue: 'Rose Bowl', outlet: null }, 'Rose Bowl'));
+        const c = card(root);
+        expect(c.querySelectorAll('.cfp-game-bowl')).toHaveLength(1);
+        expect(c.querySelector('.cfp-game-venue')).toBeNull();
+    });
+
+    test('no schedule: no pill, no meta line, as before', async () => {
+        const root = await renderPage(withPlaceholder(null, null));
+        const c = card(root);
+        expect(c.querySelector('.cfp-pill')).toBeNull();
+        expect(c.querySelector('.cfp-matchup-meta')).toBeNull();
+    });
+});
+
+// Phones (Dec 2026): the bracket grid was a 620px box scrolling both ways, so a
+// swipe that started on it never reached Playoff Stakes. Below 960px the page
+// now shows one round at a time behind tabs, the viewer's own stakes above
+// them, and links to the sections below. jsdom applies no media queries, so
+// these check the markup and behaviour, not which layout is visible.
+// Dec 2026: the pill printed the day only, though CFBD had every first-round
+// kickoff. The bracket pins Central for its dates, so the time is Central too.
+describe('a game still to play', () => {
+    const pills = (root) => [...root.querySelectorAll('.cfp-bracket-linear .cfp-scheduled')].map(p => p.textContent);
+
+    test('shows the kickoff time in Central', async () => {
+        const body = payload();
+        body.games[0].game.completed = false;   // 2025-12-19T22:00Z = 4:00 PM CT
+        const root = await renderPage(body);
+        expect(pills(root)).toEqual(['Dec 19 · 4:00 PM CT']);
+    });
+
+    test('an unannounced kickoff shows the date alone', async () => {
+        const body = payload();
+        Object.assign(body.games[0].game, { completed: false, startTimeTbd: true });
+        const root = await renderPage(body);
+        expect(pills(root)).toEqual(['Dec 20']);   // the ccKickoff stub's date
+    });
+});
+
+describe('phone round tabs', () => {
+    const tabs = (root) => [...root.querySelectorAll('.cfp-round-tab')];
+    const activeTab = (root) => root.querySelector('.cfp-round-tab.active').textContent;
+    const activePanels = (root) => [...root.querySelectorAll('.cfp-bracket-linear .cfp-round-section.active')];
+
+    test('one tab per round; a finished bracket opens on the title game', async () => {
+        const root = await renderPage(payload());
+        expect(tabs(root).map(t => t.textContent)).toEqual(['First Round', 'Quarters', 'Semis', 'Final']);
+        expect(activeTab(root)).toBe('Final');
+        expect(activePanels(root)).toHaveLength(1);
+        expect(activePanels(root)[0].textContent).toContain('Miami');
+    });
+
+    test('opens on the first round with a game still to play', async () => {
+        const body = payload();
+        body.games[1].game.completed = false;   // the quarterfinal
+        const root = await renderPage(body);
+        expect(activeTab(root)).toBe('Quarters');
+    });
+
+    test('tapping a tab shows that round only', async () => {
+        const root = await renderPage(payload());
+        tabs(root)[0].click();
+        expect(activeTab(root)).toBe('First Round');
+        expect(activePanels(root)).toHaveLength(1);
+        expect(activePanels(root)[0].textContent).toContain('James Madison');
+        expect(tabs(root)[0].getAttribute('aria-selected')).toBe('true');
+    });
+
+    test('a sideways swipe changes round; a mostly vertical one does not', async () => {
+        const root = await renderPage(payload());
+        const linear = root.querySelector('.cfp-bracket-linear');
+        const swipe = (x0, y0, x1, y1) => {
+            const start = new Event('touchstart'); start.touches = [{ clientX: x0, clientY: y0 }];
+            const end = new Event('touchend'); end.changedTouches = [{ clientX: x1, clientY: y1 }];
+            linear.dispatchEvent(start); linear.dispatchEvent(end);
+        };
+        swipe(300, 400, 100, 410);          // leftward from Final: already last
+        expect(activeTab(root)).toBe('Final');
+        swipe(100, 400, 300, 410);          // rightward: back a round
+        expect(activeTab(root)).toBe('Semis');
+        swipe(100, 400, 180, 700);          // a page scroll, not a swipe
+        expect(activeTab(root)).toBe('Semis');
+    });
+
+    test('the picked round survives the live refresh repaint', async () => {
+        const body = payload();
+        body.games[1].game.completed = false;   // a quarterfinal under way: the page re-polls
+        const root = await renderPage(body);
+        tabs(root)[0].click();
+        window.scrollTo = jest.fn();
+        const before = global.fetch.mock.calls.length;
+        document.dispatchEvent(new Event('visibilitychange'));   // the same repaint the 30s tick does
+        await settle(); await settle();
+        expect(global.fetch.mock.calls.length).toBeGreaterThan(before);
+        expect(activeTab(document.getElementById('cfp-bracket'))).toBe('First Round');
+    });
+});
+
+describe('your stakes on phones', () => {
+    test('shows the viewer\'s franchise, teams still alive and max points', async () => {
+        const root = await renderPage(payload());
+        const mine = root.querySelector('.cfp-mine');
+        expect(mine.querySelector('.cfp-mine-label').textContent).toBe('Your stakes');
+        expect(mine.querySelector('.cfp-mine-alive').textContent).toBe('Oregon alive');
+        expect(mine.querySelector('.cfp-mine-pts').textContent).toContain('18');
+    });
+
+    test('says so once every team is out', async () => {
+        const body = payload();
+        body.participants.push({ teamId: 2483, school: 'Oregon', seed: 5, firstRoundBye: false, rank: 5,
+            bidType: 'at-large', conference: 'Big Ten', logos: [], owner: null, eliminatedIn: 'semifinal', maxPoints: 18 });
+        const root = await renderPage(body);
+        expect(root.querySelector('.cfp-mine-alive').textContent).toBe('No teams left');
+    });
+
+    test('absent for someone with no franchise in the league', async () => {
+        const body = payload({ franchiseSummary: [Object.assign({}, payload().franchiseSummary[0], { userId: 'someone-else' })] });
+        const root = await renderPage(body);
+        expect(root.querySelector('.cfp-mine')).toBeNull();
+    });
+});
+
+describe('jumping to the sections below', () => {
+    async function jump(setup) {
+        const root = await renderPage(payload());
+        const nav = document.createElement('nav');
+        nav.id = 'navbar';
+        nav.style.position = 'sticky';
+        nav.getBoundingClientRect = () => ({ height: 64 });
+        document.body.prepend(nav);
+        if (setup) setup();
+        root.querySelector('.cfp-stakes-section').getBoundingClientRect = () => ({ top: 900 });
+        window.scrollTo = jest.fn();
+        root.querySelector('.cfp-mine').click();
+        document.body.style.overflowY = '';
+        document.documentElement.style.overflowY = '';
+        return window.scrollTo.mock.calls[0][0];
+    }
+
+    test('a pinned navbar: lands below it, with a gap', async () => {
+        expect(await jump()).toEqual({ top: 900 - 64 - 16, behavior: 'smooth' });
+    });
+
+    // Measured on the real phone page: body is its own scroll container there,
+    // so the sticky navbar scrolls away and reserving its height left an 86px
+    // gap above Playoff Stakes.
+    test('a navbar that scrolls away: just the gap', async () => {
+        // overflow-x: hidden on both, as the real stylesheet sets them; browsers
+        // compute overflow-y to auto alongside it.
+        const setup = () => { document.documentElement.style.overflowY = 'auto'; document.body.style.overflowY = 'auto'; };
+        expect(await jump(setup)).toEqual({ top: 900 - 16, behavior: 'smooth' });
+    });
+
+    test('the more-below row links every section that exists', async () => {
+        const root = await renderPage(payload());
+        const links = [...root.querySelectorAll('.cfp-more-below a')].map(a => a.getAttribute('data-jump'));
+        expect(links).toEqual(['.cfp-stakes-section', '.cfp-points-section', '.cfp-field-section']);
+        links.forEach(sel => expect(root.querySelector(sel)).not.toBeNull());
+    });
+});
