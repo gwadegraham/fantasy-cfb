@@ -252,7 +252,6 @@
 .ss-awd .ss-body { max-width: calc(100% - 104px); }
 /* The banquet: award, winner pill; the number and what it measured on the right. */
 .ss-banquet { margin-top: auto; position: relative; z-index: 2; font-family: var(--ss-mono); }
-.ss-awd-cont .ss-banquet { margin-top: 1.6em; }
 .ss-awhead { font-weight: 600; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.85; padding-bottom: 0.5em; }
 .ss-banquet ul { list-style: none; margin: 0; padding: 0; }
 .ss-banquet li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--ss-ink); padding: 0.6em 0; }
@@ -322,3 +321,19 @@
 .ss-mascot .ccm-wrap.is-busy .ccm-fig { animation-duration: 1.4s; }
 .ss-mascot .ccm-wrap.is-busy :is(.ccm-wave, .ccm-pump, .ccm-wag, .ccm-kick) { animation-duration: 1.2s; }
 .ss-mascot .ccm-wrap.is-busy .ccm-flag { animation-duration: 0.9s; }
+
+/* Six or more awards on the one slide: a shorter pennant, a smaller Laces and
+   tighter rows, so nine still fit a 375 x 812 phone. */
+.ss-awd-many .ss-pennant { height: 74px; width: 270px; margin-top: 0.7em; }
+.ss-awd-many .ss-pennant b { font-size: 1.2rem; }
+.ss-awd-many .ss-body { font-size: 0.95rem; margin-top: 0.5em; }
+.ss-awd-many .ss-mascot { top: calc(5.6em + 60px); }
+.ss-awd-many .ss-mascot .ccm-size-full { width: 76px; height: 86px; }
+.ss-awd-many .ss-banquet { margin-top: auto; padding-top: 0.6em; }
+.ss-awd-many .ss-banquet li { padding: 0.42em 0; }
+.ss-awd-many .ss-banquet li div span { font-size: 1rem; }
+.ss-awd-many .ss-banquet li div b { font-size: 0.72rem; margin-top: 3px; }
+.ss-awd-many .ss-banquet li em { font-size: 1.3rem; }
+.ss-awd-many .ss-banquet li em small { font-size: 0.72rem; }
+.ss-awd-many .ss-banquet li.ss-me { padding-left: 8px; padding-right: 8px; }
+.ss-actions .ss-hof { margin-top: 0; }

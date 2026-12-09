@@ -764,6 +764,9 @@ router.get('/full-season-recap/:league/:season/:userId', async (req, res) => {
         if (story && champTeam) {
             story.champion.color = hex(champTeam.color);
             story.champion.ink = inkOn(champTeam.color);
+            // The slide sets the logo on a cream ring, so it needs the
+            // light-background variant (Indiana's dark one is a white IU).
+            story.champion.ringLogo = pickLogo(champTeam.logos, { dark: false }) || null;
         }
         res.json({ league, ...recap, story });
     } catch (err) {

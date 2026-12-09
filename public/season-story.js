@@ -190,33 +190,24 @@
                 <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Head-to-head, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
         }
 
-        // 10 · The banquet: the league's awards and who won each. Your wins
-        // go on the pennant; a shutout says so.
+        // 10 · League awards: your result on the pennant, then every award and
+        // who won it, yours highlighted. One slide; past five awards the
+        // pennant and rows compact (ss-awd-many) so all nine still fit.
         if (s.awards) {
             const aw = s.awards;
             const won = aw.filter(a => a.mine);
             const who = (a) => a.winners.length > 2
                 ? (a.mine ? `You &amp; ${a.winners.length - 1} others` : `${a.winners.length}-way tie`)
                 : a.winners.map(w => esc(w.me ? 'You' : w.name)).join(' &amp; ');
-            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.08)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.stat)}<small>${esc(a.tag)}</small></em></li>`;
-            const list = (arr, head, at) => `<div class="ss-banquet">${head ? `<div class="ss-awhead ss-a-rise"${d(1)}>${head}</div>` : ''}<ul>${arr.map((a, i) => row(a, i + at)).join('')}</ul></div>`;
-            // Five or fewer fit beside the pennant. More: the first slide is
-            // your result (with the rows you won), the next the whole banquet.
-            const fits = aw.length <= 5;
-            const head = 'Who won what';
-            out.push({ cls: 'ss-awd ss-halftone', ink: '#14172b', mascot: won.length ? 'trophy' : 'handL', html: `
+            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.06)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.stat)}<small>${esc(a.tag)}</small></em></li>`;
+            out.push({ cls: 'ss-awd ss-halftone' + (aw.length > 5 ? ' ss-awd-many' : ''), ink: '#14172b', mascot: won.length ? 'trophy' : 'handL', html: `
                 ${kick(next(), 'League awards')}
                 <div class="ss-pennant"><b>${won.length === 1 ? esc(won[0].title) : won.length ? `${won.length} awards` : 'Shut out'}</b></div>
                 <div class="ss-mascot ss-a-pop"${d(0.9)}></div>
                 <p class="ss-body ss-a-rise"${d(0.8)}>${won.length
                     ? `You took home ${['one', 'two', 'three', 'four'][won.length - 1] || won.length} of the league's ${aw.length} awards.`
                     : `No hardware this year. ${aw.length} awards, none with your name on them.`}</p>
-                ${fits ? list(aw, head, 0) : won.length ? list(won, 'Your hardware', 0) : ''}` });
-            if (!fits) {
-                out.push({ cls: 'ss-awd ss-awd-cont ss-halftone', ink: '#14172b', html: `
-                    ${kick(next(), head)}
-                    ${list(aw, '', 0)}` });
-            }
+                <div class="ss-banquet"><div class="ss-awhead ss-a-rise"${d(1)}>Who won what</div><ul>${aw.map(row).join('')}</ul></div>` });
         }
 
         // 11 · National champion
@@ -227,11 +218,10 @@
                 : 'Nobody in the league had them';
             out.push({ cls: 'ss-champ ss-halftone', ink: ch.ink || '#f1e8d4', style: teamVars(ch), confetti: true, html: `
                 ${kick(next(), 'National champion')}
-                ${ch.logo ? `<div class="ss-ring"><img src="${esc(ch.logo)}" alt=""></div>` : ''}
+                ${ch.ringLogo || ch.logo ? `<div class="ss-ring"><img src="${esc(ch.ringLogo || ch.logo)}" alt=""></div>` : ''}
                 <div class="ss-school ss-a-slam"${d(0.9)}>${esc(ch.school)}</div>
                 <div class="ss-owner ss-a-pop"${d(1.3)}>${owner}</div>
-                <p class="ss-body ss-a-rise"${d(1.5)}>${ch.owner && ch.owner.me ? 'You rode the champ. ' : ''}See you in ${s.season + 1}.</p>
-                <a class="ss-hof ss-a-rise"${d(1.7)} href="/hall-of-fame">Hall of Fame →</a>` });
+                <p class="ss-body ss-a-rise"${d(1.5)}>${ch.owner && ch.owner.me ? 'You rode the champ. ' : ''}See you in ${s.season + 1}.</p>` });
         }
 
         // 12 · Share: the ticket stub
@@ -249,7 +239,8 @@
                     <div class="ss-barcode"></div><div class="ss-serial">${esc(t.serial)}</div>
                 </div>
             </div></div>
-            <div class="ss-actions ss-a-rise"${d(2.2)}><button class="ss-share-btn" type="button" data-share>Share</button></div>` });
+            <div class="ss-actions ss-a-rise"${d(2.2)}><button class="ss-share-btn" type="button" data-share>Share</button>
+                <a class="ss-hof" href="/hall-of-fame">Hall of Fame →</a></div>` });
 
         return out;
     }

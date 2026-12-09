@@ -117,19 +117,31 @@ describe('buildSlides', () => {
         delete window.ccMascot;
     });
 
-    test('five awards sit beside the pennant; more get their own banquet slide, your wins up front', () => {
+    test('every award is on one slide; past five it compacts, your wins highlighted', () => {
         const five = story({ awards: ['a', 'b', 'c', 'd', 'e'].map(k => award(k, false)) });
-        expect(kicks(ss.buildSlides(five)).filter(k => /League awards|Who won what/.test(k))).toEqual(['League awards']);
+        const fiveSlide = ss.buildSlides(five).filter(x => /League awards/.test(x.html));
+        expect(fiveSlide.length).toBe(1);
+        expect(fiveSlide[0].cls).not.toContain('ss-awd-many');
 
         const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((k, i) => award(k, i === 1 || i === 7)) });
-        const slides = ss.buildSlides(nine);
-        expect(kicks(slides).filter(k => /League awards|Who won what/.test(k))).toEqual(['League awards', 'Who won what']);
-        const lis = (re) => (slides.find(x => re.test(x.html)).html.match(/<li /g) || []).length;
-        expect(lis(/League awards/)).toBe(2);   // only the two you won
-        expect(lis(/Who won what</)).toBe(9);
-        const first = slides.find(x => /League awards/.test(x.html)).html;
-        expect(first).toContain('2 awards');
-        expect(first).toContain('You took home two of the league');
+        const slides = ss.buildSlides(nine).filter(x => /League awards|Who won what/.test(x.html));
+        expect(slides.length).toBe(1);
+        expect(slides[0].cls).toContain('ss-awd-many');
+        expect((slides[0].html.match(/<li /g) || []).length).toBe(9);
+        expect((slides[0].html.match(/ss-me/g) || []).length).toBe(2);
+        expect(slides[0].html).toContain('2 awards');
+        expect(slides[0].html).toContain('You took home two of the league');
+    });
+
+    test('Hall of Fame is on the last slide, after Share, not before it', () => {
+        const slides = ss.buildSlides(story());
+        expect(slides.filter(x => /hall-of-fame/.test(x.html)).map(x => x.last)).toEqual([true]);
+    });
+
+    test('the champion ring uses the light-background logo when there is one', () => {
+        const ring = (c) => ss.buildSlides(story({ champion: { ...story().champion, ...c } })).find(x => /National champion/.test(x.html)).html;
+        expect(ring({ ringLogo: 'light.png' })).toContain('src="light.png"');
+        expect(ring({})).toContain('src="i.png"');
     });
 
     test('a three-way tie is a count, with you named when you are in it', () => {
