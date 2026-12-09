@@ -18,7 +18,7 @@ const story = (over) => Object.assign({
     draft: null,
     captain: null,
     nemesis: { rows: [{ name: 'Bo Ray', w: 3, l: 9, t: 2 }], games: 14, top: { name: 'Bo Ray', w: 3, l: 9, t: 2 }, beatYou: true },
-    awards: [{ key: 'late', title: 'Late-Round Genius', mine: false, winners: [{ name: 'Bo Ray', me: false, stat: '62 pts', tag: 'Rounds 8–10 picks' }] }],
+    awards: [{ key: 'late', title: 'Late-Round Genius', mine: false, stat: '62 pts', tag: 'Rounds 8–10 picks', winners: [{ name: 'Bo Ray', me: false, stat: '62 pts', tag: 'Rounds 8–10 picks' }] }],
     champion: { school: 'Indiana', logo: 'i.png', owner: { name: 'Bo Ray', points: 58, me: false } }
 }, over || {});
 
@@ -101,7 +101,7 @@ describe('buildSlides', () => {
         expect(later).toContain('As high as 2nd after Week 6.');
     });
 
-    const award = (key, mine, n) => ({ key, title: 'T ' + key, mine, winners: Array.from({ length: n || 1 }, (_, i) =>
+    const award = (key, mine, n) => ({ key, title: 'T ' + key, mine, stat: '1 pts', tag: 'tag', winners: Array.from({ length: n || 1 }, (_, i) =>
         ({ name: 'W' + i, me: mine && i === 0, stat: '1 pts', tag: 'tag' })) });
 
     test('five awards sit beside the pennant; more get their own banquet slide, your wins up front', () => {

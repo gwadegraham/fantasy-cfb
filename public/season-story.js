@@ -198,7 +198,7 @@
             const who = (a) => a.winners.length > 2
                 ? (a.mine ? `You &amp; ${a.winners.length - 1} others` : `${a.winners.length}-way tie`)
                 : a.winners.map(w => esc(w.me ? 'You' : w.name)).join(' &amp; ');
-            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.08)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.winners[0].stat)}<small>${esc(a.winners[0].tag)}</small></em></li>`;
+            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.08)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.stat)}<small>${esc(a.tag)}</small></em></li>`;
             const list = (arr, head, at) => `<div class="ss-banquet"><div class="ss-awhead ss-a-rise"${d(1)}>${head}</div><ul>${arr.map((a, i) => row(a, i + at)).join('')}</ul></div>`;
             // Five or fewer fit beside the pennant. More: the first slide is
             // your result (with the rows you won), the next the whole banquet.

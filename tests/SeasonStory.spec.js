@@ -235,6 +235,14 @@ describe('banquet', () => {
         expect(a[0].mine).toBe(false);
     });
 
+    test('tied winners from different schools get a label that names neither', () => {
+        const team = (school) => ({ teams: [{ school, score: 25 }] });
+        const a = banquet([p('A', team('Georgia')), p('B', team('Ohio State'))], {}, 'B');
+        expect(a[0]).toMatchObject({ key: 'jackpot', stat: '25 pts', tag: 'Best single team' });
+        const one = banquet([p('A', team('Georgia')), p('B', { teams: [{ school: 'Iowa', score: 3 }] })], {}, 'B');
+        expect(one[0].tag).toBe('Georgia, best single team');
+    });
+
     test('First-Round Flop goes to the fewest points, and 0 can win it', () => {
         const a = banquet([p('A', { firstPick: { school: 'X', score: 0 } }), p('B', { firstPick: { school: 'Y', score: 4 } })], {}, 'B');
         expect(a[0]).toMatchObject({ key: 'flop', winners: [{ name: 'A', stat: '0 pts', tag: 'X, Round 1' }] });

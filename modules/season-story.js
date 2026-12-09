@@ -120,13 +120,14 @@ function profile(u, season, champTeamId) {
 //   metric    higher wins; null = not eligible
 //   positive  nobody wins it at 0 (a league with Captain off has no Captain Clutch)
 //   tag     one short line under the number: what was measured
+//   tieTag  that line when tied winners' tags differ (they name a school)
 const BANQUET = [
     { key: 'jackpot', title: 'Hit the Jackpot', metric: (p) => p.teams.length ? p.teams[0].score : null, positive: true,
-      tag: (p) => `${p.teams[0].school}, best single team`, stat: (p) => `${p.teams[0].score} pts` },
+      tag: (p) => `${p.teams[0].school}, best single team`, tieTag: 'Best single team', stat: (p) => `${p.teams[0].score} pts` },
     { key: 'late', title: 'Late-Round Genius', metric: (p) => p.latePts, positive: true,
       tag: (p, ctx) => `Rounds ${ctx.lateFrom}–${ctx.rounds} picks`, stat: (p) => `${p.latePts} pts` },
     { key: 'flop', title: 'First-Round Flop', metric: (p) => p.firstPick ? -p.firstPick.score : null,
-      tag: (p) => `${p.firstPick.school}, Round 1`, stat: (p) => `${p.firstPick.score} pts` },
+      tag: (p) => `${p.firstPick.school}, Round 1`, tieTag: 'Round 1 pick', stat: (p) => `${p.firstPick.score} pts` },
     { key: 'wins', title: 'Win Machine', metric: (p) => p.wins, positive: true,
       tag: () => 'Most team wins', stat: (p) => `${p.wins} W` },
     { key: 'losses', title: 'Loss Column', metric: (p) => p.losses, positive: true,
@@ -149,7 +150,9 @@ function banquet(profiles, ctx, meId) {
         // A count nobody got off zero (Captain or H2H off, no losses) has no winner.
         if (a.positive && top <= 0) return null;
         const winners = scored.filter(x => x.v === top).map(({ p }) => ({ name: p.name, me: p.id === meId, tag: a.tag(p, ctx), stat: a.stat(p) }));
-        return { key: a.key, title: a.title, winners, mine: winners.some(w => w.me) };
+        // Tied winners share the number; a school-naming tag only holds for one.
+        const tag = winners.every(w => w.tag === winners[0].tag) ? winners[0].tag : a.tieTag;
+        return { key: a.key, title: a.title, stat: winners[0].stat, tag, winners, mine: winners.some(w => w.me) };
     }).filter(Boolean);
 }
 
