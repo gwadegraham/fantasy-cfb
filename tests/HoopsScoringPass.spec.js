@@ -536,6 +536,63 @@ describe('the nightly basketball job', () => {
         expect(out.done.join(' ')).not.toContain('wk2');
     });
 
+    // The Rady Children's Invitational, 27 Nov 2026: CBBD listed the final
+    // against a "TBD" opponent and only marked it final days later, after
+    // the 3-day window had moved past it. It held H2H week 4 open.
+    describe('a result CBBD finishes late', () => {
+        const DAY = 24 * 3600 * 1000;
+        const NOW = new Date('2026-12-01T05:30:00Z');
+        const refreshStart = () => hoopsGames.refreshResults.mock.calls.map(c => c[0].start.getTime());
+        const seed = (extra) => HoopsGame.create([
+            finalGame(250, 50, 51, true, { week: 1, startDate: new Date('2026-11-02'), status: 'scheduled' }),
+            // March still ahead, so the postseason discovery call stays off
+            // and each run makes the one regular-season refresh.
+            finalGame(259, 52, 53, true, { week: 18, startDate: new Date('2027-03-01'), status: 'scheduled' }),
+            // Last night's slate, so the refresh has a window to ask for.
+            finalGame(258, 54, 55, true, { week: 5, startDate: new Date('2026-11-30T01:00:00Z') }),
+            ...extra
+        ]);
+
+        test('is fetched and its week rescored the night CBBD finishes it', async () => {
+            await manager('Rady', [2]);
+            const tip = new Date('2026-11-27T22:00:00Z');
+            await seed([finalGame(251, 2, 1, true, { week: 4, startDate: tip, status: 'in_progress' })]);
+            // Stands in for CBBD's corrected answer: the refresh is what
+            // turns the stuck row final — but only if it reaches back to it.
+            hoopsGames.refreshResults.mockImplementation(async ({ start }) => {
+                if (start <= tip) await HoopsGame.updateOne({ id: 251 }, { status: 'final' });
+                return { code: 200, body: { finals: 1, games: 1 } };
+            });
+            const out = await job.run({ now: NOW });
+            expect(refreshStart()).toEqual([tip.getTime()]);
+            expect(out.done.join(' ')).toContain('wk4');
+            expect(await weekOf2(SEASON, 4)).toBe(5);
+        });
+
+        test('with nothing unsettled the window stays three days', async () => {
+            await manager('Calm', [2]);
+            await seed([finalGame(252, 2, 1, true, { week: 4, startDate: new Date('2026-11-27T22:00:00Z') })]);
+            await job.run({ now: NOW });
+            expect(refreshStart()).toEqual([NOW.getTime() - job.LOOKBACK_MS]);
+        });
+
+        // A row still "scheduled" is usually a game that never happened; the
+        // prune and the overdue rule own those (see lookbackStart).
+        test('a stale scheduled listing does not widen it', async () => {
+            await manager('Ppd', [2]);
+            await seed([finalGame(253, 2, 1, true, { week: 4, startDate: new Date('2026-11-25T05:00:00Z'), status: 'scheduled' })]);
+            await job.run({ now: NOW });
+            expect(refreshStart()).toEqual([NOW.getTime() - job.LOOKBACK_MS]);
+        });
+
+        test('nor does one older than two weeks', async () => {
+            await manager('Stale', [2]);
+            await seed([finalGame(254, 2, 1, true, { week: 3, startDate: new Date(NOW.getTime() - 15 * DAY), status: 'in_progress' })]);
+            await job.run({ now: NOW });
+            expect(refreshStart()).toEqual([NOW.getTime() - job.LOOKBACK_MS]);
+        });
+    });
+
     test('a league that blows up is recorded, not swallowed', async () => {
         // NOT by spying on scoreHoopsWeek: the job destructures it at
         // require time, so a spy on the module object never reaches the
