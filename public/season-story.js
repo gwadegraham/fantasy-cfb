@@ -40,10 +40,9 @@
             <div class="ss-cover-in">
                 <div class="ss-official ss-a-rise"${d(0.5)}><span>Official program</span><span>Season recap</span></div>
                 <div class="ss-year ss-a-slam"${d(0.65)}>${esc(s.season)}</div>
-                <div class="ss-cover-title ss-a-rise"${d(0.85)}>The whole<br>season.</div>
                 <div class="ss-franchise ss-a-rise"${d(1)}>${esc(s.franchise)}${league ? ' · ' + esc(league) : ''}</div>
                 <div class="ss-cover-foot">
-                    <div class="ss-cover-pts ss-a-rise"${d(1.15)}><span data-count="${s.total}" data-delay="1150">0</span><small>points, bowls &amp;<br>the CFP included</small></div>
+                    <div class="ss-cover-pts ss-a-rise"${d(1.15)}><span data-count="${s.total}" data-delay="1150">0</span><small>points</small></div>
                     <div class="ss-price ss-a-pop"${d(1.5)}><div>Souvenir<b>${esc(String(s.season).slice(2))}</b>edition</div></div>
                 </div>
             </div>
@@ -87,14 +86,14 @@
             const held = w.to === w.from;
             const cmp = held && w.leader && !w.leader.me;
             const cells = cmp
-                ? [['Your bowl pts', '+' + w.points], ['League best', String(w.leader.points)]]
-                : [['Before bowls', w.fromPlace.toUpperCase()], ['Final', w.toPlace.toUpperCase()]];
+                ? [['Your bowl pts', '+<span data-count="' + w.points + '" data-delay="700">0</span>'], ['League best', '<span data-count="' + w.leader.points + '" data-delay="1100">0</span>']]
+                : [['Before bowls', esc(w.fromPlace.toUpperCase())], ['Final', esc(w.toPlace.toUpperCase())]];
             const foot = held ? `Held ${esc(w.toPlace)} through bowl season.` : `${esc(w.fromPlace)} before the bowls, ${esc(w.toPlace)} after.`;
             out.push({ cls: 'ss-swing', ink: '#f1e8d4', html: `
                 ${kick(next(), 'The postseason')}
                 <h1 class="ss-head">${lines(head, 0.1, 0.1)}</h1>
                 <div class="ss-board ss-a-rise"${d(0.35)}>
-                    ${cells.map((c, k) => `<div class="ss-cell"><label>${c[0]}</label><div class="ss-flip"><b${d(0.6 + k * 0.4)}>${esc(c[1])}</b></div></div>`).join('')}
+                    ${cells.map((c, k) => `<div class="ss-cell"><label>${c[0]}</label><div class="ss-flip"><b${d(0.6 + k * 0.4)}>${c[1]}</b></div></div>`).join('')}
                 </div>
                 ${cmp
                     ? `<div class="ss-bigplus ss-a-rise"${d(1.2)}>${esc(w.toPlace.toUpperCase())}<small>Where you finished, same as before the bowls.${w.leader ? `<br>${esc(w.leader.name)} had the league's most bowl points.` : ''}</small></div>`
@@ -154,7 +153,6 @@
                 ${steal ? '' : `<h1 class="ss-head ss-head-sm">${lines(['Round ' + reach.round + ' hurt.'], 0.4, 0)}</h1>`}
                 <p class="ss-body ss-a-rise"${d(0.45)}>${lead}</p>
                 ${steal ? tag(steal, 'steal', 0.8) : ''}${reach ? tag(reach, 'reach', 1.05) : ''}
-                <p class="ss-note ss-a-rise"${d(1.2)}>Steal: beat the most of your earlier picks. Reach: beaten by the most of your later ones.</p>
                 ${dr.first ? `<div class="ss-gain ss-a-rise"${d(1.3)}>First pick: ${esc(dr.first.school)} (#${dr.first.overall}), <b>${dr.first.score}</b>&nbsp;pts${dr.first.isMvp ? ', your MVP' : ''}.</div>` : ''}` });
         }
 
@@ -352,7 +350,7 @@
     function share(file, story) {
         const text = `My ${story.season} Campus Clash season: ${(story.standing && story.standing.place) || ''} of ${story.managers}.`;
         if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-            return navigator.share({ files: [file], title: 'My season recap' }).catch(() => null);
+            return navigator.share({ files: [file] }).catch(() => null);
         }
         if (file) {
             const a = document.createElement('a');
@@ -361,7 +359,7 @@
             setTimeout(() => URL.revokeObjectURL(a.href), 4000);
             return Promise.resolve();
         }
-        if (navigator.share) return navigator.share({ title: 'My season recap', text }).catch(() => null);
+        if (navigator.share) return navigator.share({ text }).catch(() => null);
         return Promise.resolve();
     }
 

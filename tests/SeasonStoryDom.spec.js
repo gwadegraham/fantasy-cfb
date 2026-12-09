@@ -76,6 +76,21 @@ describe('buildSlides', () => {
         expect(moved).toContain('Before bowls');
     });
 
+    test('the held-place board counts both numbers up like a ticker', () => {
+        const slide = ss.buildSlides(story()).find(x => /The postseason/.test(x.html));
+        const board = slide.html.slice(slide.html.indexOf('ss-board'), slide.html.indexOf('ss-bigplus'));
+        expect((board.match(/data-count="/g) || []).length).toBe(2);
+    });
+
+    test('the cover and draft slides carry no explainer lines', () => {
+        const slides = ss.buildSlides(story({
+            draft: { steal: { school: 'Iowa State', round: 10, overall: 58, score: 14, beat: 4 }, reach: null, first: null }
+        }));
+        expect(slides[0].html).not.toMatch(/whole|included/i);
+        const draft = slides.find(s => /Draft board, revisited/.test(s.html)).html;
+        expect(draft).not.toMatch(/Steal: beat/);
+    });
+
     test('a tied peak after Week 1 is not shown as a peak', () => {
         const html = ss.buildSlides(story()).find(x => /Final standing/.test(x.html)).html;
         expect(html).not.toMatch(/after Week 1/);
@@ -163,7 +178,7 @@ describe('share', () => {
         navigator.share = jest.fn(() => Promise.resolve());
         const f = file();
         await ss.share(f, story());
-        expect(navigator.share).toHaveBeenCalledWith({ files: [f], title: 'My season recap' });
+        expect(navigator.share).toHaveBeenCalledWith({ files: [f] });
     });
 
     test('downloads the PNG when the browser cannot share files', async () => {
@@ -196,7 +211,7 @@ describe('share', () => {
     test('falls back to a text share when no image could be made', async () => {
         navigator.share = jest.fn(() => Promise.resolve());
         await ss.share(null, story());
-        expect(navigator.share).toHaveBeenCalledWith({ title: 'My season recap', text: 'My 2025 Campus Clash season: 5th of 6.' });
+        expect(navigator.share).toHaveBeenCalledWith({ text: 'My 2025 Campus Clash season: 5th of 6.' });
     });
 
     test('the ticket lists only facts that exist', () => {
