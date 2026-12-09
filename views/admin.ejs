@@ -61,6 +61,10 @@
     <% if (typeof canCreateLeague !== 'undefined' ? canCreateLeague : isAdmin) { %>
     <nav class="admin-leagues-link"><a href="/leagues"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> Leagues</a></nav>
     <% } %>
+    <%# TEMPORARY: opens the 2025 Season Recap from the installed app, which
+        has no address bar. Each viewer sees only their own story. Remove
+        after the iPhone test. %>
+    <nav class="admin-leagues-link" style="margin-top: 8px;"><a href="/standings?fullSeasonRecap=2025"><i class="fa-solid fa-film" aria-hidden="true"></i> Preview 2025 Season Recap</a></nav>
 
     <%# The Clipboard: this phase of the season and what it needs
         (public/admin-clipboard-view.js). It replaced the status strip and the
