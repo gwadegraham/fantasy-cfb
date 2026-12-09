@@ -1,4 +1,4 @@
-const { buildSeasonStory, shortBowlName, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName } = require('../modules/season-story');
+const { buildSeasonStory, shortBowlName, banquet, inkOn, hex, displayName } = require('../modules/season-story');
 
 // Three managers, season 2026, three teams each so every regular week is a
 // "core" week. Week 3 is conference-championship week: one team apiece, so it
@@ -107,12 +107,23 @@ describe('buildSeasonStory', () => {
         expect(s.bestWeek.leagueBest).toEqual({ name: 'Bo Ray', score: 55, label: 'Week 1' });
     });
 
-    test('nemesis compares roster points over full weeks only', () => {
-        const n = build().nemesis;
-        expect(n.weeks).toBe(2);
+    test('nemesis is skipped in a season without head-to-head games', () => {
+        expect(build().nemesis).toBeNull();
+    });
+
+    test('nemesis is your real head-to-head record against each opponent', () => {
+        const f = fixture();
+        const ws = f.me.seasons[0].weeklyScore;
+        ws[0].h2hOpponentId = 'b'; ws[0].h2hResult = 'L';
+        ws[1].h2hOpponentId = 'c'; ws[1].h2hResult = 'W';
+        ws[2].h2hOpponentId = 'b'; ws[2].h2hResult = 'L';
+        // A postseason row never counts, even if it carried a stamp.
+        ws[3].h2hOpponentId = 'c'; ws[3].h2hResult = 'L';
+        const n = buildSeasonStory({ recap: f.recap, user: f.me, leagueUsers: [f.me, f.b, f.c], season: 2026, bracket: f.bracket, draft: f.draft }).nemesis;
+        expect(n.games).toBe(3);
         expect(n.top).toEqual({ name: 'Bo Ray', w: 0, l: 2, t: 0 });
         expect(n.beatYou).toBe(true);
-        expect(n.rows.find(r => r.name === 'Cy Fox')).toEqual({ name: 'Cy Fox', w: 2, l: 0, t: 0 });
+        expect(n.rows).toEqual([{ name: 'Bo Ray', w: 0, l: 2, t: 0 }, { name: 'Cy Fox', w: 1, l: 0, t: 0 }]);
     });
 
     test('draft: steal outscored the most earlier picks, reach was outscored by the most later ones', () => {
@@ -148,16 +159,34 @@ describe('buildSeasonStory', () => {
         expect(build().swing.leader).toEqual({ name: 'Lee Side', points: 30, me: true });
     });
 
-    test('every award has a title, a winner and what it measured; nobody gets two', () => {
+    test('the banquet: each award to the league\'s #1, ties shared, unwinnable ones left out', () => {
         const a = build().awards;
-        const all = [a.mine].concat(a.others);
-        all.forEach(x => {
-            expect(x.title).toBeTruthy();
-            expect(x.name).toBeTruthy();
-            expect(x.desc).toMatch(/\d/);
-        });
-        expect(new Set(all.map(x => x.name)).size).toBe(all.length);
-        expect(a.mine).toMatchObject({ key: 'champ', name: 'Lee Side' });
+        const by = Object.fromEntries(a.map(x => [x.key, x]));
+        // No team lost a game, and nobody played H2H: neither award appears.
+        expect(a.map(x => x.key)).toEqual(['jackpot', 'late', 'flop', 'wins', 'front', 'basement', 'captain']);
+        expect(by.jackpot.winners).toEqual([{ name: 'Bo Ray', me: false, tag: 'Iowa, best single team', stat: '73 pts' }]);
+        // 3 rounds: the last three rounds are 2–3 (never Round 1). Utah 19 + Oregon 55.
+        expect(by.late.winners[0]).toMatchObject({ name: 'Lee Side', me: true, stat: '74 pts', tag: 'Rounds 2–3 picks' });
+        expect(by.late.mine).toBe(true);
+        // Round 1 only: Duke's 7 beats Navy 9 and Iowa 73 to the bottom.
+        expect(by.flop.winners[0]).toMatchObject({ name: 'Lee Side', stat: '7 pts', tag: 'Duke, Round 1' });
+        expect(by.wins.winners.map(w => w.name)).toEqual(['Lee Side', 'Bo Ray', 'Cy Fox']);
+        expect(by.wins.winners[0].stat).toBe('7 W');
+        // Real standings (Captain bonus included): Bo led all three weeks, Cy trailed.
+        expect(by.front.winners[0]).toMatchObject({ name: 'Bo Ray', stat: '3 wks' });
+        expect(by.basement.winners[0]).toMatchObject({ name: 'Cy Fox', stat: '3 wks' });
+        // Only you had Captain bonus; the others' 0 still counts against you.
+        expect(by.captain.winners[0]).toMatchObject({ name: 'Lee Side', stat: '+22' });
+    });
+
+    test('Late-Round Genius is the last three rounds of a 10-round draft', () => {
+        const f = fixture();
+        f.draft.totalRounds = 10;
+        f.draft.picks.forEach(k => { k.round += 7; });   // rounds 8, 9, 10
+        const s = buildSeasonStory({ recap: f.recap, user: f.me, leagueUsers: [f.me, f.b, f.c], season: 2026, bracket: f.bracket, draft: f.draft });
+        expect(s.awards.find(x => x.key === 'late').winners[0].tag).toBe('Rounds 8–10 picks');
+        // No Round 1 pick stored → no First-Round Flop.
+        expect(s.awards.find(x => x.key === 'flop')).toBeUndefined();
     });
 
     test('team colours flow into the MVP slide', () => {
@@ -189,45 +218,34 @@ describe('postseason game names', () => {
     });
 });
 
-describe('handOutAwards', () => {
-    const p = (id, extra) => ({ id, name: id, best: 10, worst: 5, post: 0, champPts: null, topShare: null, latePts: null, fast: null, closer: null, bestLabel: 'Week 1', ...extra });
+describe('banquet', () => {
+    const p = (id, extra) => ({ id, name: id, teams: [], latePts: null, firstPick: null, wins: 0, losses: 0,
+        firstWeeks: 0, lastWeeks: 0, capBonus: 0, h2hW: 0, ...extra });
 
-    test('a winner who was not the league best says where they ranked, and who led', () => {
-        // Z has the biggest week but takes Rode the Champ first, so Biggest
-        // Week falls to Y, who was 2nd.
-        const w = handOutAwards([
-            p('Z', { best: 40, champPts: 9 }),
-            p('Y', { best: 30 })
-        ], { champSchool: 'Oregon', lateFrom: 6, rounds: 10 }, 'Y');
-        expect(w.Z.key).toBe('champ');
-        expect(w.Y).toMatchObject({ key: 'bigweek', rank: 2 });
-        expect(w.Y.desc).toBe('The 2nd-best single week in the league: 30 pts, in Week 1 (Z had 40).');
+    test('a count nobody got off zero has no winner; a lone eligible manager has nobody to beat', () => {
+        const a = banquet([p('A', { wins: 3 }), p('B', { wins: 1 })], { lateFrom: 8, rounds: 10 }, 'A');
+        expect(a.map(x => x.key)).toEqual(['wins']);
+        expect(a[0]).toMatchObject({ mine: true, winners: [{ name: 'A', me: true, stat: '3 W' }] });
+        expect(banquet([p('A', { latePts: 9 }), p('B')], {}, 'A').map(x => x.key)).toEqual([]);
     });
 
-    test('the league best gets the superlative and no "had" note', () => {
-        const w = handOutAwards([p('Z', { best: 40 }), p('Y', { best: 30 })], { lateFrom: 6, rounds: 10 }, 'Y');
-        expect(w.Z.desc).toBe('The best single week in the league: 40 pts, in Week 1.');
+    test('a tie names every winner', () => {
+        const a = banquet([p('A', { h2hW: 5 }), p('B', { h2hW: 5 }), p('C', { h2hW: 2 })], {}, 'C');
+        expect(a[0].winners.map(w => w.name)).toEqual(['A', 'B']);
+        expect(a[0].mine).toBe(false);
     });
 
-    test('One-Team Band says "your" to you and "their" to everyone else', () => {
-        const share = { school: 'Georgia', pct: 25 };
-        expect(handOutAwards([p('Y', { best: null, topShare: share })], {}, 'Y').Y.desc).toBe('The biggest one-team share in the league: 25% of your season came from Georgia.');
-        expect(handOutAwards([p('Z', { best: null, topShare: share })], {}, 'Y').Z.desc).toBe('The biggest one-team share in the league: 25% of their season came from Georgia.');
+    test('tied winners from different schools get a label that names neither', () => {
+        const team = (school) => ({ teams: [{ school, score: 25 }] });
+        const a = banquet([p('A', team('Georgia')), p('B', team('Ohio State'))], {}, 'B');
+        expect(a[0]).toMatchObject({ key: 'jackpot', stat: '25 pts', tag: 'Best single team' });
+        const one = banquet([p('A', team('Georgia')), p('B', { teams: [{ school: 'Iowa', score: 3 }] })], {}, 'B');
+        expect(one[0].tag).toBe('Georgia, best single team');
     });
-});
 
-describe('award wording', () => {
-    // Every award must read on its own to someone who did not win it: what was
-    // measured, the number, and its league rank.
-    const p = { best: 21, worst: 2, bestLabel: 'Week 5', post: 54, champPts: 58, latePts: 62, fast: 40, closer: 33,
-                topShare: { school: 'Georgia', pct: 25 } };
-    const ctx = { champSchool: 'Indiana', lateFrom: 6, rounds: 10 };
-    test.each(AWARDS.filter(a => a.key !== 'champ').map(a => [a.key, a]))('%s', (key, a) => {
-        const first = awardDesc(a, p, 1, ctx, false, { name: 'Bo', v: 99 });
-        const third = awardDesc(a, p, 3, ctx, false, { name: 'Bo', v: 99 });
-        expect(first).toMatch(/^The [a-z]+ .* in the league: .*\d/);
-        expect(third).toMatch(/^The 3rd-/);
-        expect(third.includes('(Bo had 99)')).toBe(!!a.lead);
+    test('First-Round Flop goes to the fewest points, and 0 can win it', () => {
+        const a = banquet([p('A', { firstPick: { school: 'X', score: 0 } }), p('B', { firstPick: { school: 'Y', score: 4 } })], {}, 'B');
+        expect(a[0]).toMatchObject({ key: 'flop', winners: [{ name: 'A', stat: '0 pts', tag: 'X, Round 1' }] });
     });
 });
 

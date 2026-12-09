@@ -70,8 +70,10 @@ test('ready once there is a champion; ends on the champion with its logo', async
 
 test('ready also carries the full-screen story: ladder and champion colours', async () => {
     await CfpBracket.create({ ...BRACKET, champion: { teamId: 7, school: 'Indiana' } });
-    await Team.create({ ...fullTeam(7, 'Indiana'), color: '#990000' });
+    // A dark-mode logo first: the cream ring must get the light-background one.
+    await Team.create({ ...fullTeam(7, 'Indiana'), color: '#990000', logos: ['logos-dark/500/84.png', 'logos/500/84.png'] });
     const { story } = (await get()).body;
+    expect(story.champion.ringLogo).toBe('logos/500/84.png');
     expect(story).toMatchObject({ season: SEASON, managers: 2, total: 50 });
     expect(story.standing.ladder.map(r => [r.total, r.me])).toEqual([[50, true], [30, false]]);
     expect(story.champion).toMatchObject({ school: 'Indiana', color: '#990000', ink: '#f1e8d4', owner: null });

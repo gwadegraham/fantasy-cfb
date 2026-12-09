@@ -40,10 +40,9 @@
             <div class="ss-cover-in">
                 <div class="ss-official ss-a-rise"${d(0.5)}><span>Official program</span><span>Season recap</span></div>
                 <div class="ss-year ss-a-slam"${d(0.65)}>${esc(s.season)}</div>
-                <div class="ss-cover-title ss-a-rise"${d(0.85)}>The whole<br>season.</div>
                 <div class="ss-franchise ss-a-rise"${d(1)}>${esc(s.franchise)}${league ? ' · ' + esc(league) : ''}</div>
                 <div class="ss-cover-foot">
-                    <div class="ss-cover-pts ss-a-rise"${d(1.15)}><span data-count="${s.total}" data-delay="1150">0</span><small>points, bowls &amp;<br>the CFP included</small></div>
+                    <div class="ss-cover-pts ss-a-rise"${d(1.15)}><span data-count="${s.total}" data-delay="1150">0</span><small>points</small></div>
                     <div class="ss-price ss-a-pop"${d(1.5)}><div>Souvenir<b>${esc(String(s.season).slice(2))}</b>edition</div></div>
                 </div>
             </div>
@@ -87,14 +86,14 @@
             const held = w.to === w.from;
             const cmp = held && w.leader && !w.leader.me;
             const cells = cmp
-                ? [['Your bowl pts', '+' + w.points], ['League best', String(w.leader.points)]]
-                : [['Before bowls', w.fromPlace.toUpperCase()], ['Final', w.toPlace.toUpperCase()]];
+                ? [['Your bowl pts', '+<span data-count="' + w.points + '" data-delay="700">0</span>'], ['League best', '<span data-count="' + w.leader.points + '" data-delay="1100">0</span>']]
+                : [['Before bowls', esc(w.fromPlace.toUpperCase())], ['Final', esc(w.toPlace.toUpperCase())]];
             const foot = held ? `Held ${esc(w.toPlace)} through bowl season.` : `${esc(w.fromPlace)} before the bowls, ${esc(w.toPlace)} after.`;
             out.push({ cls: 'ss-swing', ink: '#f1e8d4', html: `
                 ${kick(next(), 'The postseason')}
                 <h1 class="ss-head">${lines(head, 0.1, 0.1)}</h1>
                 <div class="ss-board ss-a-rise"${d(0.35)}>
-                    ${cells.map((c, k) => `<div class="ss-cell"><label>${c[0]}</label><div class="ss-flip"><b${d(0.6 + k * 0.4)}>${esc(c[1])}</b></div></div>`).join('')}
+                    ${cells.map((c, k) => `<div class="ss-cell"><label>${c[0]}</label><div class="ss-flip"><b${d(0.6 + k * 0.4)}>${c[1]}</b></div></div>`).join('')}
                 </div>
                 ${cmp
                     ? `<div class="ss-bigplus ss-a-rise"${d(1.2)}>${esc(w.toPlace.toUpperCase())}<small>Where you finished, same as before the bowls.${w.leader ? `<br>${esc(w.leader.name)} had the league's most bowl points.` : ''}</small></div>`
@@ -154,7 +153,6 @@
                 ${steal ? '' : `<h1 class="ss-head ss-head-sm">${lines(['Round ' + reach.round + ' hurt.'], 0.4, 0)}</h1>`}
                 <p class="ss-body ss-a-rise"${d(0.45)}>${lead}</p>
                 ${steal ? tag(steal, 'steal', 0.8) : ''}${reach ? tag(reach, 'reach', 1.05) : ''}
-                <p class="ss-note ss-a-rise"${d(1.2)}>Steal: beat the most of your earlier picks. Reach: beaten by the most of your later ones.</p>
                 ${dr.first ? `<div class="ss-gain ss-a-rise"${d(1.3)}>First pick: ${esc(dr.first.school)} (#${dr.first.overall}), <b>${dr.first.score}</b>&nbsp;pts${dr.first.isMvp ? ', your MVP' : ''}.</div>` : ''}` });
         }
 
@@ -181,37 +179,35 @@
             const head = nm.beatYou ? wrapWords(t.name, 11).concat(['had your', 'number.']) : ['Nobody had', 'your number.'];
             const rows = nm.rows.map((r, i) => `<tr class="${i === 0 && nm.beatYou ? 'ss-hot ' : ''}ss-a-rise"${d(1 + i * 0.08)}><td>${esc(r.name)}</td><td>${r.w}–${r.l}${r.t ? '–' + r.t : ''}</td></tr>`).join('');
             const body = nm.beatYou
-                ? `Week by week across ${nm.weeks} weeks, they outscored you ${plural(t.l, 'time')}. You outscored them ${t.w}${t.t ? `, tied ${t.t}` : ''}.`
-                : `Your weekly points against each manager's, over ${nm.weeks} weeks. Nobody outscored you more often than you outscored them.`;
+                ? `They beat you ${plural(t.l, 'time')} head-to-head. You beat them ${t.w}${t.t ? `, tied ${t.t}` : ''}.`
+                : `Your head-to-head record against everyone you played. Nobody beat you more often than you beat them.`;
             out.push({ cls: 'ss-nem ss-halftone', ink: '#f1e8d4', mascot: nm.beatYou ? 'handL' : 'cheer', html: `
                 ${kick(next(), 'Scouting report')}
                 <h1 class="ss-head">${lines(head, 0.15, 0.1)}</h1>
                 <p class="ss-body ss-a-rise"${d(0.55)}>${body}</p>
                 ${nm.beatYou ? `<div class="ss-ghost ss-a-wipe"${d(0.6)} aria-hidden="true">${t.w}–${t.l}${t.t ? '–' + t.t : ''}</div>` : ''}
                 <div class="ss-mascot ss-a-pop"${d(1.1)}></div>
-                <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Weekly points, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
+                <table class="ss-box"><tr class="ss-a-rise"${d(0.9)}><th>Head-to-head, you vs</th><th>W–L–T</th></tr>${rows}</table>` });
         }
 
-        // 10 · Awards. Five others fit beside the pennant; a bigger league
-        // carries the rest onto "continued" slides rather than shrinking the
-        // descriptions that explain each award.
+        // 10 · League awards: your result on the pennant, then every award and
+        // who won it, yours highlighted. One slide; past five awards the
+        // pennant and rows compact (ss-awd-many) so all nine still fit.
         if (s.awards) {
-            const a = s.awards;
-            const item = (o, i) => `<li class="ss-a-rise"${d(1.1 + i * 0.08)}><div><b>${esc(o.title)}</b><span>${esc(o.name)}</span></div><small>${esc(o.desc)}</small></li>`;
-            const list = (arr, head) => arr.length ? `<div class="ss-awlist"><div class="ss-awhead ss-a-rise"${d(1)}>${head}</div><ul>${arr.map(item).join('')}</ul></div>` : '';
-            const others = a.others || [];
-            const firstN = others.length > 5 ? 4 : 5;
-            out.push({ cls: 'ss-awd ss-halftone', ink: '#14172b', mascot: 'trophy', html: `
+            const aw = s.awards;
+            const won = aw.filter(a => a.mine);
+            const who = (a) => a.winners.length > 2
+                ? (a.mine ? `You &amp; ${a.winners.length - 1} others` : `${a.winners.length}-way tie`)
+                : a.winners.map(w => esc(w.me ? 'You' : w.name)).join(' &amp; ');
+            const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.06)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.stat)}<small>${esc(a.tag)}</small></em></li>`;
+            out.push({ cls: 'ss-awd ss-halftone' + (aw.length > 5 ? ' ss-awd-many' : ''), ink: '#14172b', mascot: won.length ? 'trophy' : 'handL', html: `
                 ${kick(next(), 'League awards')}
-                <div class="ss-pennant"><b>${esc(a.mine ? a.mine.title : 'The banquet')}</b></div>
+                <div class="ss-pennant"><b>${won.length === 1 ? esc(won[0].title) : won.length ? `${won.length} awards` : 'Shut out'}</b></div>
                 <div class="ss-mascot ss-a-pop"${d(0.9)}></div>
-                ${a.mine ? `<p class="ss-body ss-a-rise"${d(0.8)}>${esc(a.mine.desc)}</p>` : ''}
-                ${list(others.slice(0, firstN), 'The rest of the league')}` });
-            for (let k = firstN; k < others.length; k += 7) {
-                out.push({ cls: 'ss-awd ss-awd-cont ss-halftone', ink: '#14172b', html: `
-                    ${kick(next(), 'League awards, continued')}
-                    ${list(others.slice(k, k + 7), 'The rest of the league')}` });
-            }
+                <p class="ss-body ss-a-rise"${d(0.8)}>${won.length
+                    ? `You took home ${['one', 'two', 'three', 'four'][won.length - 1] || won.length} of the league's ${aw.length} awards.`
+                    : `No hardware this year. ${aw.length} awards, none with your name on them.`}</p>
+                <div class="ss-banquet"><ul>${aw.map(row).join('')}</ul></div>` });
         }
 
         // 11 · National champion
@@ -222,11 +218,10 @@
                 : 'Nobody in the league had them';
             out.push({ cls: 'ss-champ ss-halftone', ink: ch.ink || '#f1e8d4', style: teamVars(ch), confetti: true, html: `
                 ${kick(next(), 'National champion')}
-                ${ch.logo ? `<div class="ss-ring"><img src="${esc(ch.logo)}" alt=""></div>` : ''}
+                ${ch.ringLogo || ch.logo ? `<div class="ss-ring"><img src="${esc(ch.ringLogo || ch.logo)}" alt=""></div>` : ''}
                 <div class="ss-school ss-a-slam"${d(0.9)}>${esc(ch.school)}</div>
                 <div class="ss-owner ss-a-pop"${d(1.3)}>${owner}</div>
-                <p class="ss-body ss-a-rise"${d(1.5)}>${ch.owner && ch.owner.me ? 'You rode the champ. ' : ''}See you in ${s.season + 1}.</p>
-                <a class="ss-hof ss-a-rise"${d(1.7)} href="/hall-of-fame">Hall of Fame →</a>` });
+                <p class="ss-body ss-a-rise"${d(1.5)}>${ch.owner && ch.owner.me ? 'You rode the champ. ' : ''}See you in ${s.season + 1}.</p>` });
         }
 
         // 12 · Share: the ticket stub
@@ -244,7 +239,8 @@
                     <div class="ss-barcode"></div><div class="ss-serial">${esc(t.serial)}</div>
                 </div>
             </div></div>
-            <div class="ss-actions ss-a-rise"${d(2.2)}><button class="ss-share-btn" type="button" data-share>Share</button></div>` });
+            <div class="ss-actions ss-a-rise"${d(2.2)}><button class="ss-share-btn" type="button" data-share>Share</button>
+                <a class="ss-hof" href="/hall-of-fame">Hall of Fame →</a></div>` });
 
         return out;
     }
@@ -276,7 +272,8 @@
         if (s.bestWeek && s.bestWeek.week) facts.push(['Best week', `Week ${s.bestWeek.week} · ${s.bestWeek.score} pts`]);
         if (s.draft && s.draft.steal) facts.push(['Steal', `${s.draft.steal.school}, Rd ${s.draft.steal.round}`]);
         if (s.nemesis && s.nemesis.beatYou) facts.push(['Nemesis', `${s.nemesis.top.name} (${s.nemesis.top.w}–${s.nemesis.top.l}${s.nemesis.top.t ? '–' + s.nemesis.top.t : ''})`]);
-        if (s.awards && s.awards.mine) facts.push(['Award', s.awards.mine.title]);
+        const myAwards = (s.awards || []).filter(a => a.mine).map(a => a.title);
+        if (myAwards.length) facts.push([myAwards.length > 1 ? 'Awards' : 'Award', myAwards.join(', ')]);
         const st = s.standing || {};
         const initials = String(s.franchise || '').split(/\s+/).map(w => w[0] || '').join('').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'CC';
         return {
@@ -352,7 +349,7 @@
     function share(file, story) {
         const text = `My ${story.season} Campus Clash season: ${(story.standing && story.standing.place) || ''} of ${story.managers}.`;
         if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-            return navigator.share({ files: [file], title: 'My season recap' }).catch(() => null);
+            return navigator.share({ files: [file] }).catch(() => null);
         }
         if (file) {
             const a = document.createElement('a');
@@ -361,7 +358,7 @@
             setTimeout(() => URL.revokeObjectURL(a.href), 4000);
             return Promise.resolve();
         }
-        if (navigator.share) return navigator.share({ title: 'My season recap', text }).catch(() => null);
+        if (navigator.share) return navigator.share({ text }).catch(() => null);
         return Promise.resolve();
     }
 
@@ -413,7 +410,7 @@
         els.forEach((el, i) => {
             const sl = slides[i];
             const m = el.querySelector('.ss-mascot');
-            if (m && sl.mascot && window.ccMascot) m.innerHTML = window.ccMascot.html({ sport: 'football', pose: sl.mascot, size: 'full' });
+            if (m && sl.mascot && window.ccMascot) m.innerHTML = window.ccMascot.html({ sport: 'football', pose: sl.mascot, size: 'full', busy: true });
             const p = el.querySelector('.ss-pattern');
             if (p && sl.pattern) {
                 const row = esc((String(sl.pattern).toUpperCase() + ' · ').repeat(9));
