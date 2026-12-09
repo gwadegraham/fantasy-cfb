@@ -119,7 +119,7 @@
             const p = s.postMvp;
             const same = s.mvp && s.mvp.school === p.school;
             const where = p.cfp > 0 ? (p.cfp >= p.score ? 'All of it in the CFP' : `${p.cfp} of it in the CFP`) : 'From its bowl game';
-            out.push({ cls: 'ss-spot-dark' + (contrast(p.color, '#111111') < 3 ? ' ss-lowc' : ''), ink: '#f1e8d4', style: teamVars(p), pattern: p.cfp > 0 ? 'CFP' : 'BOWL', html: `
+            out.push({ cls: 'ss-spot-dark' + (contrast(p.color, '#111111') < 3 ? ' ss-lowc' : ''), ink: '#f1e8d4', style: teamVars(p), pattern: (p.games || []).length ? p.games.join(' · ') : (p.cfp > 0 ? 'Playoff' : 'Bowl season'), html: `
                 <div class="ss-pattern" aria-hidden="true"></div>
                 ${kick(next(), 'Postseason MVP')}
                 <h1 class="ss-head">${lines(same ? wrapWords(p.school + ',', 11).concat(['again.']) : wrapWords(p.school, 11), 0.2, 0.1)}</h1>
@@ -416,7 +416,7 @@
             if (m && sl.mascot && window.ccMascot) m.innerHTML = window.ccMascot.html({ sport: 'football', pose: sl.mascot, size: 'full' });
             const p = el.querySelector('.ss-pattern');
             if (p && sl.pattern) {
-                const row = esc((String(sl.pattern).toUpperCase() + ' ').repeat(9));
+                const row = esc((String(sl.pattern).toUpperCase() + ' · ').repeat(9));
                 p.innerHTML = new Array(5).join(`<div>${row}</div>`);
             }
         });

@@ -12,6 +12,7 @@ const CfpBracket = require('../models/cfpBracket');
 const League = require('../models/league');
 const Team = require('../models/team');
 const Draft = require('../models/draft');
+const Game = require('../models/game');
 
 const LEAGUE = 'graham-league';
 const SEASON = 2025;
@@ -86,6 +87,28 @@ test("the story reads the league's stored draft", async () => {
     ] });
     const { story } = (await get()).body;
     expect(story.draft.steal).toMatchObject({ school: 'Oregon', round: 3, beat: 2, score: 50 });
+});
+
+test("the Postseason MVP's bowl comes from the bracket's game names", async () => {
+    const ann = await User.findOne({ firstName: 'Ann' });
+    ann.seasons[0].weeklyScore.push({ week: 1, season: 'postseason', score: 12, scoreByTeam: [{ team: 'Oregon', teamId: 1, gameId: 9, score: 12 }] });
+    await ann.save();
+    await mirrorUsers();
+    await CfpBracket.create({ ...BRACKET, champion: { teamId: 7, school: 'Indiana' },
+        games: [{ gameId: 9, round: 'championship', bowlName: 'Allstate Sugar Bowl' }] });
+    const { story } = (await get()).body;
+    expect(story.postMvp).toMatchObject({ school: 'Oregon', games: ['Sugar Bowl'] });
+});
+
+test("a non-playoff bowl's name comes from the schedule", async () => {
+    const ann = await User.findOne({ firstName: 'Ann' });
+    ann.seasons[0].weeklyScore.push({ week: 1, season: 'postseason', score: 12, scoreByTeam: [{ team: 'Oregon', teamId: 1, gameId: 77, score: 12 }] });
+    await ann.save();
+    await mirrorUsers();
+    await Game.collection.insertOne({ id: 77, season: SEASON, seasonType: 'postseason', notes: 'Cheez-It Citrus Bowl' });
+    await CfpBracket.create({ ...BRACKET, champion: { teamId: 7, school: 'Indiana' } });
+    const { story } = (await get()).body;
+    expect(story.postMvp.games).toEqual(['Citrus Bowl']);
 });
 
 test('a champion with no Team doc still makes a story, logo-less', async () => {

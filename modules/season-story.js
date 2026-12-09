@@ -43,6 +43,30 @@ function inkOn(color) {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#14172b' : '#f1e8d4';
 }
 
+// "Tony the Tiger Sun Bowl" → "Sun Bowl", "College Football Playoff
+// Semifinal at the Chick-fil-A Peach Bowl" → "Peach Bowl". Names carry their
+// sponsor in front, so keep only the word before "Bowl" (two for the bowls
+// named after a two-word place).
+const TWO_WORD_BOWLS = /\b(Music City|New Mexico|Las Vegas|New Orleans|Boca Raton|Armed Forces|First Responder|Salute to Veterans|Holiday|Hawai[ʻ']?i)\s+Bowl\b/i;
+function shortBowlName(name) {
+    const n = String(name || '').replace(/\s+presented by.*$/i, '').trim();
+    if (!n) return null;
+    if (/national championship/i.test(n)) return 'National Championship';
+    const two = TWO_WORD_BOWLS.exec(n);
+    if (two) return two[0];
+    const one = /(\S+)\s+Bowl\b/i.exec(n);
+    if (one) return one[1] + ' Bowl';
+    if (/first round/i.test(n)) return 'Playoff First Round';
+    return null;
+}
+// The game ids of a manager's postseason, team by team.
+function postseasonGameIds(u, season, school) {
+    const s = seasonOf(u, season);
+    return (s && s.weeklyScore || []).filter(e => effWeek(e) >= POSTSEASON_WEEK)
+        .flatMap(e => (e.scoreByTeam || []).filter(st => !school || st.team === school).map(st => st.gameId))
+        .filter(id => id != null);
+}
+
 function ordinalSuffix(n) {
     const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
     return s[(v - 20) % 10] || s[v] || s[0];
@@ -139,7 +163,7 @@ function handOutAwards(profiles, ctx, meId) {
 //   recap   — buildFullSeasonRecap()'s result (must be ready)
 //   user, leagueUsers, season, bracket — as for buildFullSeasonRecap
 //   draft   — the league's stored Draft for the season (lean), or null
-function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) {
+function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft, gameNames }) {
     if (!recap || !recap.ready) return null;
     const champTeamId = bracket && bracket.champion ? bracket.champion.teamId : null;
     const profiles = (leagueUsers || []).map(u => profile(u, season, champTeamId)).filter(Boolean);
@@ -255,6 +279,9 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) 
     // ("BULLDOGS"), not the school name the headline already says.
     const mvpMascot = recap.mvp ? ((metaOf(null, recap.mvp.school) || {}).mascot || null) : null;
     const postColor = recap.postMvp ? colorOf(recap.postMvp.school) : null;
+    // The bowls the Postseason MVP played in, for its slide's background.
+    const postGames = recap.postMvp ? [...new Set(postseasonGameIds(user, season, recap.postMvp.school)
+        .map(id => shortBowlName((gameNames || {})[id])).filter(Boolean))] : [];
 
     return {
         season: Number(season),
@@ -270,7 +297,7 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) 
             leader: postLeader && postLeader.post > 0 ? { name: postLeader.name, points: postLeader.post, me: postLeader === me } : null
         } : null,
         mvp: recap.mvp ? { ...recap.mvp, share: recap.mvpShare, color: mvpColor, ink: inkOn(mvpColor), mascot: mvpMascot } : null,
-        postMvp: recap.postMvp ? { ...recap.postMvp, color: postColor, ink: inkOn(postColor) } : null,
+        postMvp: recap.postMvp ? { ...recap.postMvp, color: postColor, ink: inkOn(postColor), games: postGames } : null,
         bestWeek: recap.bestWeek ? {
             ...recap.bestWeek, week: Number(String(recap.bestWeek.label).replace(/\D/g, '')) || null,
             bars: fullWeeks.map(W => ({ week: W, score: round(me.regular[W] || 0) })),
@@ -285,4 +312,4 @@ function buildSeasonStory({ recap, user, leagueUsers, season, bracket, draft }) 
     };
 }
 
-module.exports = { buildSeasonStory, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName, CORE_WEEK_MIN_TEAMS };
+module.exports = { buildSeasonStory, postseasonGameIds, shortBowlName, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName, CORE_WEEK_MIN_TEAMS };

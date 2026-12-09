@@ -1,4 +1,4 @@
-const { buildSeasonStory, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName } = require('../modules/season-story');
+const { buildSeasonStory, shortBowlName, handOutAwards, AWARDS, awardDesc, inkOn, hex, displayName } = require('../modules/season-story');
 
 // Three managers, season 2026, three teams each so every regular week is a
 // "core" week. Week 3 is conference-championship week: one team apiece, so it
@@ -165,6 +165,27 @@ describe('buildSeasonStory', () => {
         expect(s.mvp.color).toBe('#154733');
         expect(s.mvp.ink).toBe('#f1e8d4');
         expect(s.mvp.mascot).toBe('Ducks');   // the MVP background reads the nickname
+    });
+});
+
+describe('postseason game names', () => {
+    test.each([
+        ['Tony the Tiger Sun Bowl', 'Sun Bowl'],
+        ['Cheez-It Citrus Bowl', 'Citrus Bowl'],
+        ['College Football Playoff Semifinal at the Chick-fil-A Peach Bowl', 'Peach Bowl'],
+        ['Liberty Mutual Music City Bowl', 'Music City Bowl'],
+        ['Sheraton Hawaiʻi Bowl', 'Hawaiʻi Bowl'],
+        ['College Football Playoff National Championship Presented by AT&T', 'National Championship'],
+        ['College Football Playoff First Round Game', 'Playoff First Round'],
+        ['Rose Bowl', 'Rose Bowl'],
+        ['', null],
+        [undefined, null]
+    ])('%s → %s', (raw, short) => expect(shortBowlName(raw)).toBe(short));
+
+    test('the Postseason MVP carries the bowls it played in, sponsor-free', () => {
+        const s = build({ gameNames: { 900: 'Allstate Sugar Bowl' } });
+        expect(s.postMvp.games).toEqual(['Sugar Bowl']);
+        expect(build().postMvp.games).toEqual([]);   // names unknown → the slide falls back
     });
 });
 

@@ -99,6 +99,13 @@ describe('buildSlides', () => {
         expect(mvp({ mascot: null })).toBe('Georgia');
     });
 
+    test('the Postseason MVP background names its bowls, else a plain word, never "CFP"', () => {
+        const pat = (pm) => ss.buildSlides(story({ postMvp: { ...story().postMvp, ...pm } })).find(x => /Postseason MVP/.test(x.html)).pattern;
+        expect(pat({ games: ['Sugar Bowl', 'Peach Bowl'] })).toBe('Sugar Bowl · Peach Bowl');
+        expect(pat({ games: [] })).toBe('Playoff');
+        expect(pat({ games: [], cfp: 0 })).toBe('Bowl season');
+    });
+
     test('names are escaped', () => {
         const html = ss.buildSlides(story({ franchise: '<img src=x onerror=1>' }))[0].html;
         expect(html).not.toContain('<img src=x');

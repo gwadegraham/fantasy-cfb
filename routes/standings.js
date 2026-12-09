@@ -17,7 +17,7 @@ const { buildAdvancedHighlights } = require('../modules/standings-highlights');
 const { buildWeeklyRecaps, indexUpsets, indexHoopsResults, completedWeeks } = require('../modules/weekly-recap');
 const { buildSeasonRecap } = require('../modules/season-recap');
 const { buildFullSeasonRecap } = require('../modules/full-season-recap');
-const { buildSeasonStory, hex, inkOn } = require('../modules/season-story');
+const { buildSeasonStory, postseasonGameIds, hex, inkOn } = require('../modules/season-story');
 const CfpBracket = require('../models/cfpBracket');
 // Shared with the classic standings table and My Team, so a tied placement reads
 // the same everywhere.
@@ -734,7 +734,7 @@ router.get('/full-season-recap/:league/:season/:userId', async (req, res) => {
         const empty = { league, season: seasonNum, userId, ready: false, slides: [] };
         if (sportForLeague(league) === 'basketball' || !Number.isFinite(seasonNum)) return res.json(empty);
 
-        const bracket = await CfpBracket.findOne({ season: seasonNum }, { champion: 1, 'games.gameId': 1, _id: 0 }).lean();
+        const bracket = await CfpBracket.findOne({ season: seasonNum }, { champion: 1, 'games.gameId': 1, 'games.bowlName': 1, _id: 0 }).lean();
         if (!bracket || !bracket.champion || bracket.champion.teamId == null) return res.json(empty);
 
         const users = await franchiseRepo.byLeagueAndSeason(league, seasonNum,
@@ -750,7 +750,17 @@ router.get('/full-season-recap/:league/:season/:userId', async (req, res) => {
         // slide and Bench Mob simply drop out.
         const draft = await Draft.findOne({ league, season: seasonNum },
             { picks: 1, totalRounds: 1, _id: 0 }).lean();
-        const story = buildSeasonStory({ recap, user, leagueUsers: users, season: seasonNum, bracket, draft });
+        // What each postseason game was called, for the Postseason MVP
+        // slide's background: the bracket names the playoff games, the
+        // schedule's notes name every other bowl.
+        const gameNames = {};
+        (bracket && bracket.games || []).forEach(g => { if (g.bowlName) gameNames[g.gameId] = g.bowlName; });
+        const postIds = [...new Set(postseasonGameIds(user, seasonNum))].filter(id => !gameNames[id]);
+        if (postIds.length) {
+            (await Game.find({ id: { $in: postIds } }, { id: 1, notes: 1, _id: 0 }).lean())
+                .forEach(g => { if (g.notes) gameNames[g.id] = g.notes; });
+        }
+        const story = buildSeasonStory({ recap, user, leagueUsers: users, season: seasonNum, bracket, draft, gameNames });
         if (story && champTeam) {
             story.champion.color = hex(champTeam.color);
             story.champion.ink = inkOn(champTeam.color);
