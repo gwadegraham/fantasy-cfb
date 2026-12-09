@@ -176,9 +176,12 @@ function expectedCfpPoints(teamId, m, beta, q, rankings, cfg) {
 }
 
 // --- per-team projection -------------------------------------------------
-// opts.expectedWins: calibration target for the games passed (default: the
-//   team's season expected wins — used for a full-season projection; the
-//   standings projection passes REMAINING expected wins for a remaining subset).
+// opts.expectedWins: calibration target for the games passed. Omitted: the
+//   team's season expected wins (the full-season draft projection). A number:
+//   that target (the standings projection, before a team has played). null:
+//   no calibration, the raw SP+ probabilities (the standings projection once a
+//   team has played; see modules/standings-projection.js). Omitted and null
+//   are deliberately different.
 // opts.perGame: also return perGame [{ week, gameId, winProb, pointsIfWin }] for
 //   Monte-Carlo. Carrying the game id matters because a team can play twice in
 //   one API week — callers keying these by team alone lose one of the two.
@@ -216,7 +219,7 @@ function projectTeamPoints(team, teamGames, poolCtx, rankings, cfg, season, opts
         const hfa = g.neutralSite ? 0 : (isHome ? HFA : -HFA);
         return (mySp - effOpp) + hfa;
     });
-    const target = opts.expectedWins != null ? opts.expectedWins : winsFor(team, season);
+    const target = opts.expectedWins !== undefined ? opts.expectedWins : winsFor(team, season);
     // Calibrate only the fallback games: subtract CFBD-sourced expected wins
     // from the target so the sportsbook anchor covers only the SP+ portion.
     const cfbdExpWins = cfbdProbs.reduce((a, b) => a + b, 0);
