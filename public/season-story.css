@@ -316,3 +316,9 @@
 .ss-slide.ss-tight .ss-box td { padding: 0.35em 0; }
 .ss-slide.ss-tight .ss-mascot { display: none; }
 
+
+/* Laces idles on every slide he is on: the mascot's own loops (public/mascots.css),
+   slowed from their "busy" pace to a calm bob, wave and blink. */
+.ss-mascot .ccm-wrap.is-busy .ccm-fig { animation-duration: 1.4s; }
+.ss-mascot .ccm-wrap.is-busy :is(.ccm-wave, .ccm-pump, .ccm-wag, .ccm-kick) { animation-duration: 1.2s; }
+.ss-mascot .ccm-wrap.is-busy .ccm-flag { animation-duration: 0.9s; }

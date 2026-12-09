@@ -104,16 +104,29 @@ describe('buildSlides', () => {
     const award = (key, mine, n) => ({ key, title: 'T ' + key, mine, stat: '1 pts', tag: 'tag', winners: Array.from({ length: n || 1 }, (_, i) =>
         ({ name: 'W' + i, me: mine && i === 0, stat: '1 pts', tag: 'tag' })) });
 
+    test('no slide calls the awards a banquet', () => {
+        const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(k => award(k, false)) });
+        ss.buildSlides(nine).forEach(x => expect(x.html.replace(/ss-banquet/g, '')).not.toMatch(/banquet/i));
+    });
+
+    test('Laces is drawn with his idle loops on, so he moves on every slide he is on', () => {
+        window.ccMascot = { html: jest.fn(() => '<i></i>') };
+        ss.open({ story: story() });
+        expect(window.ccMascot.html).toHaveBeenCalled();
+        window.ccMascot.html.mock.calls.forEach(([o]) => expect(o.busy).toBe(true));
+        delete window.ccMascot;
+    });
+
     test('five awards sit beside the pennant; more get their own banquet slide, your wins up front', () => {
         const five = story({ awards: ['a', 'b', 'c', 'd', 'e'].map(k => award(k, false)) });
-        expect(kicks(ss.buildSlides(five)).filter(k => /League awards|The banquet/.test(k))).toEqual(['League awards']);
+        expect(kicks(ss.buildSlides(five)).filter(k => /League awards|Who won what/.test(k))).toEqual(['League awards']);
 
         const nine = story({ awards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'].map((k, i) => award(k, i === 1 || i === 7)) });
         const slides = ss.buildSlides(nine);
-        expect(kicks(slides).filter(k => /League awards|The banquet/.test(k))).toEqual(['League awards', 'The banquet']);
+        expect(kicks(slides).filter(k => /League awards|Who won what/.test(k))).toEqual(['League awards', 'Who won what']);
         const lis = (re) => (slides.find(x => re.test(x.html)).html.match(/<li /g) || []).length;
         expect(lis(/League awards/)).toBe(2);   // only the two you won
-        expect(lis(/The banquet</)).toBe(9);
+        expect(lis(/Who won what</)).toBe(9);
         const first = slides.find(x => /League awards/.test(x.html)).html;
         expect(first).toContain('2 awards');
         expect(first).toContain('You took home two of the league');

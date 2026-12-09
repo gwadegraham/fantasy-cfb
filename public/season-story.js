@@ -199,11 +199,11 @@
                 ? (a.mine ? `You &amp; ${a.winners.length - 1} others` : `${a.winners.length}-way tie`)
                 : a.winners.map(w => esc(w.me ? 'You' : w.name)).join(' &amp; ');
             const row = (a, i) => `<li class="ss-a-rise${a.mine ? ' ss-me' : ''}"${d(1.1 + i * 0.08)}><div><span>${esc(a.title)}</span><b>${who(a)}</b></div><em>${esc(a.stat)}<small>${esc(a.tag)}</small></em></li>`;
-            const list = (arr, head, at) => `<div class="ss-banquet"><div class="ss-awhead ss-a-rise"${d(1)}>${head}</div><ul>${arr.map((a, i) => row(a, i + at)).join('')}</ul></div>`;
+            const list = (arr, head, at) => `<div class="ss-banquet">${head ? `<div class="ss-awhead ss-a-rise"${d(1)}>${head}</div>` : ''}<ul>${arr.map((a, i) => row(a, i + at)).join('')}</ul></div>`;
             // Five or fewer fit beside the pennant. More: the first slide is
             // your result (with the rows you won), the next the whole banquet.
             const fits = aw.length <= 5;
-            const head = `The ${esc(s.season)} banquet`;
+            const head = 'Who won what';
             out.push({ cls: 'ss-awd ss-halftone', ink: '#14172b', mascot: won.length ? 'trophy' : 'handL', html: `
                 ${kick(next(), 'League awards')}
                 <div class="ss-pennant"><b>${won.length === 1 ? esc(won[0].title) : won.length ? `${won.length} awards` : 'Shut out'}</b></div>
@@ -214,8 +214,8 @@
                 ${fits ? list(aw, head, 0) : won.length ? list(won, 'Your hardware', 0) : ''}` });
             if (!fits) {
                 out.push({ cls: 'ss-awd ss-awd-cont ss-halftone', ink: '#14172b', html: `
-                    ${kick(next(), 'The banquet')}
-                    ${list(aw, head, 0)}` });
+                    ${kick(next(), head)}
+                    ${list(aw, '', 0)}` });
             }
         }
 
@@ -419,7 +419,7 @@
         els.forEach((el, i) => {
             const sl = slides[i];
             const m = el.querySelector('.ss-mascot');
-            if (m && sl.mascot && window.ccMascot) m.innerHTML = window.ccMascot.html({ sport: 'football', pose: sl.mascot, size: 'full' });
+            if (m && sl.mascot && window.ccMascot) m.innerHTML = window.ccMascot.html({ sport: 'football', pose: sl.mascot, size: 'full', busy: true });
             const p = el.querySelector('.ss-pattern');
             if (p && sl.pattern) {
                 const row = esc((String(sl.pattern).toUpperCase() + ' · ').repeat(9));
