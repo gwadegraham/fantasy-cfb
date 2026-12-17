@@ -11,6 +11,8 @@ const Ranking = require('../models/ranking');
 const ScoringConfig = require('../models/scoringConfig');
 const { resolveConfig, overridesFromDoc, modelForLeague } = require('../modules/scoring-defaults');
 const activeSeason = require('../modules/active-season');
+const { FORMATS, formatForBracket, teamCountForSeason } = require('../modules/cfp-format');
+const { treeFor, seedsUnder, nodesByRound, directSeeds, SLOT_PREFIX } = require('../modules/cfp-draw');
 
 // The CFP bracket, one document per season. Scoring reads it to classify
 // postseason rounds by game id instead of parsing CFBD's `notes` prose — see
@@ -45,24 +47,18 @@ function homeOnBottom(teams) {
     return list.slice();
 }
 
-// Where every seed sits in the twelve-team draw, top to bottom. Each
-// quarterfinal is a bye seed against the winner of one first-round game; the
-// first two quarterfinals feed semifinal 1, the last two semifinal 2.
-const QF_DRAW = [
-    { bye: 1, fr: [8, 9] },
-    { bye: 4, fr: [5, 12] },
-    { bye: 2, fr: [7, 10] },
-    { bye: 3, fr: [6, 11] }
-];
-
 // A stored bracket only holds the games CFBD has scheduled. After selection
-// that is the four first-round games: CFBD lists the quarterfinals, semis and
-// title game as slots with no game id, and deriveBracket skips them. Without
-// this the page drew three empty columns and never showed the four bye teams.
-// Fills each missing game as a placeholder (bye team vs TBD, or TBD vs TBD)
-// and puts every game in draw order, so each first-round game lines up with
-// the quarterfinal it feeds. Display only: scoring reads the stored doc.
-function fillBracketSlots(games, participants) {
+// that is the first-round games: CFBD lists every later game as a slot with no
+// game id, and deriveBracket skips them. Without this the page drew empty
+// columns and never showed the bye teams. Fills each missing game as a
+// placeholder (bye team vs TBD, or TBD vs TBD) and puts every game in draw
+// order (modules/cfp-draw.js), so each game lines up with the one it feeds.
+// Display only: scoring reads the stored doc.
+//
+// `format` is the bracket's cfp-format shape; omitted, it is read off the
+// participant count, and a bracket that says nothing is treated as 12 teams.
+function fillBracketSlots(games, participants, format) {
+    const fmt = format || formatForBracket({ participants }) || FORMATS[12];
     const bySeed = new Map((participants || []).filter(p => p && p.seed != null).map(p => [Number(p.seed), p]));
     const stored = (games || []).slice();
     const seedsIn = g => (g.teams || []).filter(t => t && t.seed != null).map(t => Number(t.seed));
@@ -85,26 +81,27 @@ function fillBracketSlots(games, participants) {
         ({ gameId: null, round, bracketSlot: slot, roundOrder: order, bowlName: null, teams });
     const out = [];
 
-    QF_DRAW.forEach((d, i) => {
-        const fr = pick('first_round', d.fr, null);
-        if (fr) out.push({ ...fr, roundOrder: i + 1 });
+    const byRound = nodesByRound(treeFor(fmt.teamCount));
+    fmt.rounds.forEach((round, ri) => {
+        if (round === 'championship') {
+            const ch = stored.find(g => g.round === 'championship');
+            if (ch) used.add(ch);
+            out.push(ch || placeholder('championship', 'CH', 1, []));
+            return;
+        }
+        (byRound[round] || []).forEach((node, i) => {
+            const slot = `${SLOT_PREFIX[round]}${i + 1}`;
+            // The opening round is never a placeholder: its games are the ones
+            // CFBD lists at selection, so a missing one has nothing to show.
+            const g = pick(round, seedsUnder(node), ri === 0 ? null : slot);
+            if (g) { out.push({ ...g, roundOrder: i + 1 }); return; }
+            if (ri === 0) return;
+            const bye = directSeeds(node).map(seed => bySeed.get(seed)).find(Boolean);
+            out.push(placeholder(round, slot, i + 1, bye
+                ? [null, { teamId: bye.teamId, school: bye.school, seed: bye.seed, firstRoundBye: true }]
+                : []));
+        });
     });
-    QF_DRAW.forEach((d, i) => {
-        const qf = pick('quarterfinal', [d.bye].concat(d.fr), `QF${i + 1}`);
-        if (qf) { out.push({ ...qf, roundOrder: i + 1 }); return; }
-        const p = bySeed.get(d.bye);
-        out.push(placeholder('quarterfinal', `QF${i + 1}`, i + 1, p
-            ? [null, { teamId: p.teamId, school: p.school, seed: p.seed, firstRoundBye: true }]
-            : []));
-    });
-    [QF_DRAW.slice(0, 2), QF_DRAW.slice(2)].forEach((half, i) => {
-        const seeds = half.reduce((a, d) => a.concat([d.bye], d.fr), []);
-        const sf = pick('semifinal', seeds, `SF${i + 1}`);
-        out.push(sf ? { ...sf, roundOrder: i + 1 } : placeholder('semifinal', `SF${i + 1}`, i + 1, []));
-    });
-    const ch = stored.find(g => g.round === 'championship');
-    if (ch) used.add(ch);
-    out.push(ch || placeholder('championship', 'CH', 1, []));
 
     // A stored game the draw could not place (an unseeded payload) is kept,
     // after the rest, rather than dropped.
@@ -273,8 +270,9 @@ router.put('/cfp-schedule/:season', async (req, res) => {
 // CFP Bracket page data — enriched bracket with franchise ownership, game
 // details, venue info, and potential fantasy points per round.
 //
-// Pre-selection day (no CfpBracket doc, or doc has no games): projects a
-// 12-team bracket from the latest CFP Committee rankings (AP Poll fallback).
+// Pre-selection day (no CfpBracket doc, or doc has no games): projects the
+// season's bracket (12 teams through 2026, 24 from 2027) from the latest CFP
+// Committee rankings (AP Poll fallback).
 // Post-selection day: uses the real bracket.
 // ---------------------------------------------------------------------------
 
@@ -283,32 +281,50 @@ const GROUP_OF_5_CONFERENCES = [
     'American Athletic', 'Conference USA', 'Mid-American', 'Mountain West',
     'Sun Belt'
 ];
+// The 24-team field's bids (CFP fact sheet, 9 Nov 2026): the ACC, Big Ten,
+// Big 12 and SEC champions, plus the highest-ranked team from the American,
+// Conference USA, MAC, Mountain West, Pac-12 or Sun Belt. The 12-team lists
+// above are left as they were for the seasons they describe.
+const AUTO_BID_CONFERENCES_24 = ['ACC', 'Big 12', 'Big Ten', 'SEC'];
+const GROUP_OF_6_CONFERENCES_24 = [
+    'American Athletic', 'Conference USA', 'Mid-American', 'Mountain West',
+    'Pac-12', 'Sun Belt'
+];
 
-function projectBracketFromRankings(rankedTeams) {
-    // CFP seeding rules (2026-27 format):
-    // 1. Conference champions from ACC, Big Ten, Big 12, SEC, Pac-12 get auto bids
-    // 2. Highest-ranked Group of 5 conference champion gets an auto bid
-    // 3. Next 7 highest-ranked teams fill the field
-    // 4. Notre Dame included if ranked top 12
-    // Top 4 seeds get first-round byes
+// The projection's format and bid lists for a season. Anything before 2027
+// projects the 12-team field it always did.
+function projectionRules(season) {
+    return teamCountForSeason(season) === 24
+        ? { fmt: FORMATS[24], auto: AUTO_BID_CONFERENCES_24, small: GROUP_OF_6_CONFERENCES_24 }
+        : { fmt: FORMATS[12], auto: AUTO_BID_CONFERENCES, small: GROUP_OF_5_CONFERENCES };
+}
+
+function projectBracketFromRankings(rankedTeams, season) {
+    // CFP seeding rules:
+    // 1. Conference champions from the auto-bid conferences get auto bids
+    //    (approximated by each conference's highest-ranked team)
+    // 2. Highest-ranked smaller-conference champion gets an auto bid
+    // 3. The highest-ranked remaining teams fill the field
+    // 4. The top seeds get first-round byes (4 of 12, 8 of 24)
+    const { fmt, auto, small } = projectionRules(season);
+    const fieldSize = fmt.teamCount;
 
     const autoBids = [];
     const seenConferences = new Set();
 
     // Auto bids: highest-ranked champion from each auto-bid conference
     for (const t of rankedTeams) {
-        if (autoBids.length >= 5 && seenConferences.size >= AUTO_BID_CONFERENCES.length) break;
-        if (AUTO_BID_CONFERENCES.includes(t.conference) && !seenConferences.has(t.conference)) {
+        if (autoBids.length >= auto.length && seenConferences.size >= auto.length) break;
+        if (auto.includes(t.conference) && !seenConferences.has(t.conference)) {
             autoBids.push({ ...t, bidType: 'auto', conferenceChampion: true });
             seenConferences.add(t.conference);
         }
     }
 
-    // Group of 5 auto bid: highest-ranked G5 champion
+    // Smaller-conference auto bid: highest-ranked champion
     let g5Bid = null;
     for (const t of rankedTeams) {
-        if (GROUP_OF_5_CONFERENCES.includes(t.conference) &&
-            !AUTO_BID_CONFERENCES.includes(t.conference)) {
+        if (small.includes(t.conference) && !auto.includes(t.conference)) {
             g5Bid = { ...t, bidType: 'auto', conferenceChampion: true };
             break;
         }
@@ -317,11 +333,11 @@ function projectBracketFromRankings(rankedTeams) {
 
     const autoBidIds = new Set(autoBids.map(t => t.teamId));
 
-    // At-large: next 7 highest-ranked not already in via auto bid
-    // (up to 12 total, filling remaining slots)
+    // At-large: the highest-ranked teams not already in via auto bid, up to
+    // the field size
     const atLarge = [];
     for (const t of rankedTeams) {
-        if (autoBids.length + atLarge.length >= 12) break;
+        if (autoBids.length + atLarge.length >= fieldSize) break;
         if (!autoBidIds.has(t.teamId)) {
             atLarge.push({ ...t, bidType: 'at-large', conferenceChampion: false });
         }
@@ -330,66 +346,39 @@ function projectBracketFromRankings(rankedTeams) {
     // Combine and seed by rank
     const field = [...autoBids, ...atLarge]
         .sort((a, b) => a.rank - b.rank)
-        .slice(0, 12)
-        .map((t, i) => ({ ...t, seed: i + 1, firstRoundBye: i < 4 }));
+        .slice(0, fieldSize)
+        .map((t, i) => ({ ...t, seed: i + 1, firstRoundBye: i < fmt.byeCount }));
+    const bySeed = new Map(field.map(t => [t.seed, t]));
+    const asTeam = (t, bye) => ({ teamId: t.teamId, school: t.school, seed: t.seed, firstRoundBye: bye });
 
-    // Build projected matchups (12-team bracket):
-    // First round: #5 vs #12, #6 vs #11, #7 vs #10, #8 vs #9
-    // QF: #1 vs winner(8/9), #2 vs winner(7/10), #3 vs winner(6/11), #4 vs winner(5/12)
-    const firstRoundMatchups = [
-        { higher: 8, lower: 9, roundOrder: 1 },
-        { higher: 5, lower: 12, roundOrder: 2 },
-        { higher: 7, lower: 10, roundOrder: 3 },
-        { higher: 6, lower: 11, roundOrder: 4 },
-    ];
-
-    const games = firstRoundMatchups.map(m => {
-        const high = field.find(t => t.seed === m.higher);
-        const low = field.find(t => t.seed === m.lower);
-        return {
-            gameId: null,
-            round: 'first_round',
-            bracketSlot: `FR${m.roundOrder}`,
-            roundOrder: m.roundOrder,
-            bowlName: null,
-            teams: [low, high].filter(Boolean).map(t => ({
-                teamId: t.teamId, school: t.school, seed: t.seed, firstRoundBye: false
-            }))
-        };
-    });
-
-    // Quarterfinals: bye teams vs first-round winners
-    const qfMatchups = [
-        { byeSeed: 1, frSlot: 'FR1', roundOrder: 1 },
-        { byeSeed: 4, frSlot: 'FR2', roundOrder: 2 },
-        { byeSeed: 2, frSlot: 'FR3', roundOrder: 3 },
-        { byeSeed: 3, frSlot: 'FR4', roundOrder: 4 },
-    ];
-    qfMatchups.forEach(m => {
-        const bye = field.find(t => t.seed === m.byeSeed);
-        games.push({
-            gameId: null,
-            round: 'quarterfinal',
-            bracketSlot: `QF${m.roundOrder}`,
-            roundOrder: m.roundOrder,
-            bowlName: null,
-            feedsFrom: m.frSlot,
-            teams: bye ? [null, { teamId: bye.teamId, school: bye.school, seed: bye.seed, firstRoundBye: true }] : []
-        });
-    });
-
-    // Semifinals
-    games.push({ gameId: null, round: 'semifinal', bracketSlot: 'SF1', roundOrder: 1, bowlName: null, feedsFrom: ['QF1', 'QF2'], teams: [] });
-    games.push({ gameId: null, round: 'semifinal', bracketSlot: 'SF2', roundOrder: 2, bowlName: null, feedsFrom: ['QF3', 'QF4'], teams: [] });
-
-    // Championship
-    games.push({ gameId: null, round: 'championship', bracketSlot: 'CHAMP', roundOrder: 1, bowlName: null, feedsFrom: ['SF1', 'SF2'], teams: [] });
+    // Matchups from the draw (modules/cfp-draw.js), round by round. Opening-
+    // round games carry both teams (lower seed first); a bye seed waits in its
+    // first game against TBD; every later game names the games feeding it.
+    const byRound = nodesByRound(treeFor(fieldSize));
+    const slotOf = new Map();
+    fmt.rounds.forEach(round => (byRound[round] || []).forEach((node, i) => {
+        slotOf.set(node, round === 'championship' ? 'CHAMP' : `${SLOT_PREFIX[round]}${i + 1}`);
+    }));
+    const games = [];
+    fmt.rounds.forEach((round, ri) => (byRound[round] || []).forEach((node, i) => {
+        const g = { gameId: null, round, bracketSlot: slotOf.get(node), roundOrder: i + 1, bowlName: null };
+        if (ri === 0) {
+            g.teams = directSeeds(node).slice().reverse().map(s => bySeed.get(s)).filter(Boolean)
+                .map(t => asTeam(t, false));
+        } else {
+            const feeds = [node.left, node.right].filter(n => n.seed === undefined).map(n => slotOf.get(n));
+            g.feedsFrom = feeds.length === 1 ? feeds[0] : feeds;
+            const bye = directSeeds(node).map(s => bySeed.get(s)).find(Boolean);
+            g.teams = bye ? [null, asTeam(bye, true)] : [];
+        }
+        games.push(g);
+    }));
 
     return {
         season: null,
         projected: true,
-        format: 'twelve_team_projected',
-        teamCount: 12,
+        format: fieldSize === 24 ? 'twenty_four_team_projected' : 'twelve_team_projected',
+        teamCount: fieldSize,
         status: 'projected',
         champion: null,
         participants: field,
@@ -397,13 +386,12 @@ function projectBracketFromRankings(rankedTeams) {
     };
 }
 
-// The page draws four columns and scores off BRACKET_TREE, both of which are
-// twelve-team shapes. A stored bracket in any other format is not something it
-// can render honestly: 2023 is on file as `four_team`, and pushed through the
-// twelve-team tree every one of its four teams is credited a first round, a
-// quarterfinal and a bye bonus that format never had — 28 points against a real
-// ceiling of 16. Better to leave that season out of the switcher than to offer
-// a year whose every number is wrong.
+// The page draws the 12- and 24-team shapes (a column per round) and scores off
+// their draws in modules/cfp-draw.js. A stored bracket in any other format is
+// not something it can render honestly: 2023 is on file as `four_team`, and the
+// page's columns, points table and bye copy were never built for it. Better to
+// leave that season out of the switcher than to offer a year whose numbers are
+// wrong.
 //
 // Keyed off teamCount rather than the `format` string so a rename of
 // "twelve_team_2025" doesn't silently drop a season the page handles fine.
@@ -411,45 +399,7 @@ function pageCanRender(bracket) {
     if (!bracket) return false;
     const n = bracket.teamCount != null ? bracket.teamCount
         : (bracket.participants || []).length;
-    return n === 12;
-}
-
-// 12-team CFP bracket tree for max-points DP. Each internal node is a game;
-// leaves are seeds. The tree encodes which seeds can meet each other.
-const BRACKET_TREE = {
-    round: 'championship',
-    left: {
-        round: 'semifinal',
-        left: {
-            round: 'quarterfinal',
-            left: { seed: 1 },
-            right: { round: 'first_round', left: { seed: 8 }, right: { seed: 9 } }
-        },
-        right: {
-            round: 'quarterfinal',
-            left: { seed: 4 },
-            right: { round: 'first_round', left: { seed: 5 }, right: { seed: 12 } }
-        }
-    },
-    right: {
-        round: 'semifinal',
-        left: {
-            round: 'quarterfinal',
-            left: { seed: 2 },
-            right: { round: 'first_round', left: { seed: 7 }, right: { seed: 10 } }
-        },
-        right: {
-            round: 'quarterfinal',
-            left: { seed: 3 },
-            right: { round: 'first_round', left: { seed: 6 }, right: { seed: 11 } }
-        }
-    }
-};
-
-// Every seed sitting under a node of BRACKET_TREE.
-function seedsUnder(node) {
-    if (node.seed !== undefined) return [node.seed];
-    return seedsUnder(node.left).concat(seedsUnder(node.right));
+    return n === 12 || n === 24;
 }
 
 // The best total a franchise can still end the bracket on: what its teams have
@@ -470,7 +420,8 @@ function seedsUnder(node) {
 // Returns { points, wins, elims } where:
 //   wins  = [{ round, seed }]  — franchise teams winning each round
 //   elims = [{ seed, round, by }] — franchise teams eliminated (and by whom)
-function computeMaxFranchisePoints(franchiseSeeds, pointsByRound, model, elimRound) {
+function computeMaxFranchisePoints(franchiseSeeds, pointsByRound, model, elimRound, format) {
+    const fmt = format || FORMATS[12];
     const lost = elimRound || {};
     const byeBonus = pointsByRound.quarterfinalByeBonus || 0;
     // Graham's `nationalChampionshipWin` is the one CFP rule that pays for a
@@ -485,17 +436,20 @@ function computeMaxFranchisePoints(franchiseSeeds, pointsByRound, model, elimRou
     function enterPts(round, seed) {
         if (round === 'championship' && champOnWin) return 0;
         let p = pointsByRound[round] || 0;
-        if (round === 'quarterfinal' && seed <= 4) p += byeBonus;
+        // The bye bonus, in a bye seed's first game: the top 4 at the
+        // quarterfinal (12 teams), the top 8 at the second round (24).
+        if (round === fmt.byeEntryRound && seed <= fmt.byeCount) p += byeBonus;
         return p;
     }
     function winPts(round) {
         return (round === 'championship' && champOnWin) ? (pointsByRound.championship || 0) : 0;
     }
-    // Claunts pays `cfpAppearance` for a first-round EXIT specifically, so
-    // losing the opener is worth more there than winning it. The search has to
-    // weigh that against everything winning unlocks downstream.
+    // Claunts pays `cfpAppearance` for going out before the quarterfinals —
+    // a first-round exit, or (24 teams) a second-round one — so losing there
+    // is worth more than winning it. The search has to weigh that against
+    // everything winning unlocks downstream.
     function losePts(round) {
-        return round === 'first_round' ? (pointsByRound.first_round_loss || 0) : 0;
+        return (round === 'first_round' || round === 'second_round') ? (pointsByRound.first_round_loss || 0) : 0;
     }
 
     // Seeds under `node` that were still playing once `round` was over. Exactly
@@ -590,15 +544,15 @@ function computeMaxFranchisePoints(franchiseSeeds, pointsByRound, model, elimRou
         }
         return best;
     }
-    const result = dp(BRACKET_TREE);
+    const result = dp(treeFor(fmt.teamCount));
     return { points: result.points, wins: result.wins, elims: result.elims };
 }
 
 const ROUND_LABELS_SHORT = {
-    first_round: 'the First Round', quarterfinal: 'the Quarterfinals',
+    first_round: 'the First Round', second_round: 'the Second Round', quarterfinal: 'the Quarterfinals',
     semifinal: 'the Semis', championship: 'the National Championship'
 };
-const ROUND_ORDER = { first_round: 0, quarterfinal: 1, semifinal: 2, championship: 3 };
+const ROUND_ORDER = { first_round: 0, second_round: 1, quarterfinal: 2, semifinal: 3, championship: 4 };
 
 function buildNarrative(wins, elims, seedToSchool, variantIdx) {
     // Nothing won, but the bracket has been played: every team this franchise
@@ -711,6 +665,7 @@ function buildPointsByRound(cfg, model) {
 
     const pts = {
         first_round: 0,
+        second_round: 0,
         quarterfinal: 0,
         semifinal: 0,
         championship: 0
@@ -718,16 +673,17 @@ function buildPointsByRound(cfg, model) {
 
     if (model === 'graham') {
         if (!disabled.has('cfpFirstRound'))            pts.first_round = v.cfpFirstRound || 0;
+        if (!disabled.has('cfpSecondRound'))           pts.second_round = v.cfpSecondRound || 0;
         if (!disabled.has('cfpQuarterfinal'))           pts.quarterfinal = v.cfpQuarterfinal || 0;
         if (!disabled.has('cfpSemifinal'))              pts.semifinal = v.cfpSemifinal || 0;
         if (!disabled.has('nationalChampionshipWin'))   pts.championship = v.nationalChampionship || 0;
-        // Top-4 bye bonus stacks on quarterfinal
+        // Bye bonus: stacks on a bye seed's first game (QF / second round)
         if (!disabled.has('cfpQuarterfinalTop4Bonus'))  pts.quarterfinalByeBonus = v.cfpQuarterfinalTop4Bonus || 0;
         // Graham's rule is `nationalChampionshipWin` — losing the title game
         // pays nothing. Claunts' is an appearance. The DP has to know which.
         pts.championshipMode = 'win';
     } else {
-        // Claunts: first-round loss → cfpAppearance, otherwise each round is its own value
+        // Claunts: out before the QF → cfpAppearance, otherwise each round is its own value
         if (!disabled.has('cfpFirstRoundLoss'))         pts.first_round_loss = v.cfpAppearance || 0;
         if (!disabled.has('cfpQuarterfinal'))            pts.quarterfinal = v.cfpQuarterfinal || 0;
         if (!disabled.has('cfpSemifinal'))               pts.semifinal = v.cfpSemifinal || 0;
@@ -742,8 +698,8 @@ function buildPointsByRound(cfg, model) {
 // franchise summary over a one-team set, so a team's own ceiling and the
 // franchise ceiling it feeds can never disagree — and so a team that has
 // already been knocked out stops advertising a run it can no longer make.
-function maxPointsForSeed(seed, pointsByRound, model, elimRound) {
-    return computeMaxFranchisePoints(new Set([seed]), pointsByRound, model, elimRound).points;
+function maxPointsForSeed(seed, pointsByRound, model, elimRound, format) {
+    return computeMaxFranchisePoints(new Set([seed]), pointsByRound, model, elimRound, format).points;
 }
 
 // { seed: the round the team actually lost in }, from the bracket's finished
@@ -892,12 +848,13 @@ router.get('/bracket/:season/:league', async (req, res) => {
                 });
 
             // If no G5 team is ranked, fall back to SP+ ratings
+            const rules = projectionRules(seasonNum);
             const hasG5 = rankedTeams.some(t =>
-                GROUP_OF_5_CONFERENCES.includes(t.conference) &&
-                !AUTO_BID_CONFERENCES.includes(t.conference));
+                rules.small.includes(t.conference) &&
+                !rules.auto.includes(t.conference));
             if (!hasG5) {
                 const g5Candidates = await Team.aggregate([
-                    { $match: { conference: { $in: GROUP_OF_5_CONFERENCES, $nin: AUTO_BID_CONFERENCES } } },
+                    { $match: { conference: { $in: rules.small, $nin: rules.auto } } },
                     { $unwind: '$seasons' },
                     { $match: { 'seasons.season': seasonNum, 'seasons.spRating': { $ne: null } } },
                     { $sort: { 'seasons.spRating': -1 } },
@@ -917,14 +874,15 @@ router.get('/bracket/:season/:league', async (req, res) => {
                 }
             }
 
-            bracket = projectBracketFromRankings(rankedTeams);
+            bracket = projectBracketFromRankings(rankedTeams, seasonNum);
             bracket.season = seasonNum;
             bracket.pollSource = cfpPoll ? 'Playoff Committee Rankings' : 'AP Top 25';
             bracket.pollWeek = latestRanking.week;
             projected = true;
         }
 
-        if (!projected) bracket.games = fillBracketSlots(bracket.games, bracket.participants);
+        const format = formatForBracket(bracket) || FORMATS[12];
+        if (!projected) bracket.games = fillBracketSlots(bracket.games, bracket.participants, format);
 
         // Enrich bracket teams with logos, colors, and franchise ownership
         const allTeamIds = new Set();
@@ -996,9 +954,10 @@ router.get('/bracket/:season/:league', async (req, res) => {
             // Projected FR venue: the higher seed hosts, on campus. Chosen by
             // seed, never by position: CFBD's 2026 bracket lists the higher
             // seed FIRST, and reading teams[1] put all four first-round games
-            // at the visiting team's stadium.
+            // at the visiting team's stadium. From 2027 the second round is on
+            // the bye seed's campus too.
             let projectedVenue = null;
-            if (!gameDoc && g.round === 'first_round' && teams.length === 2) {
+            if (!gameDoc && (g.round === 'first_round' || g.round === 'second_round') && teams.length === 2 && teams.every(Boolean)) {
                 const homeTeam = firstRoundHost(teams);
                 if (homeTeam) {
                     const homeTDoc = teamMap[homeTeam.teamId];
@@ -1068,7 +1027,7 @@ router.get('/bracket/:season/:league', async (req, res) => {
                 rank: p.rank != null ? p.rank : p.committeeRank,
                 owner: owner || null,
                 eliminatedIn: elimRound[p.seed] || null,
-                maxPoints: maxPointsForSeed(p.seed, pointsByRound, model, elimRound)
+                maxPoints: maxPointsForSeed(p.seed, pointsByRound, model, elimRound, format)
             };
         });
 
@@ -1099,7 +1058,7 @@ router.get('/bracket/:season/:league', async (req, res) => {
         enrichedParticipants.forEach(p => { seedToSchool[p.seed] = p.school; });
 
         Object.values(franchiseSummary).forEach((f, idx) => {
-            const result = computeMaxFranchisePoints(f.seeds, pointsByRound, model, elimRound);
+            const result = computeMaxFranchisePoints(f.seeds, pointsByRound, model, elimRound, format);
             f.maxPoints = result.points;
             f.narrative = buildNarrative(result.wins, result.elims, seedToSchool, idx);
             delete f.seeds;
@@ -1113,6 +1072,9 @@ router.get('/bracket/:season/:league', async (req, res) => {
             pollSource: bracket.pollSource || null,
             pollWeek: bracket.pollWeek || null,
             format: bracket.format,
+            // The shape the page draws: its rounds (columns), and where and
+            // for how many seeds the bye bonus applies.
+            cfpFormat: { teamCount: format.teamCount, rounds: format.rounds, byeCount: format.byeCount, byeEntryRound: format.byeEntryRound },
             status: bracket.status,
             champion: bracket.champion,
             pointsByRound,
@@ -1131,3 +1093,7 @@ module.exports = router;
 module.exports.firstRoundHost = firstRoundHost;
 module.exports.homeOnBottom = homeOnBottom;
 module.exports.fillBracketSlots = fillBracketSlots;
+module.exports.projectBracketFromRankings = projectBracketFromRankings;
+module.exports.computeMaxFranchisePoints = computeMaxFranchisePoints;
+module.exports.buildPointsByRound = buildPointsByRound;
+module.exports.pageCanRender = pageCanRender;
