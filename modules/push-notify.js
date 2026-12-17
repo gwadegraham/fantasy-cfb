@@ -36,6 +36,7 @@ const seasons = require('./active-season');
 const scoringModule = require('./scoring');
 const { engagementForSeason } = require('./scoring-defaults');
 const { captainFocusWeek, autoCaptainTeamId, captainForWeek, captainWeeklyBonus, resolveCaptain } = require('./captain');
+const captainEv = require('./captain-ev');
 const captainWeeks = require('./captain-weeks');
 const { isDue, alreadySent, buildCaptainReminderPayload, leadMsFor } = require('./captain-reminder');
 const pushDelivery = require('./push-delivery');
@@ -843,11 +844,28 @@ async function notifyFootballCaptainLocks(now) {
             due++;
 
             const byId = new Map(roster.map(t => [Number(t.id), t]));
-            const pickedId = captainForWeek(entry.captains, focus.week);
-            // The default modules/captain.js would apply if they never pick —
-            // scored off the weeks BEFORE this one, the same slice the scorer uses.
+            // The manager's own pick and a frozen default kept apart: a
+            // default is named as one, not as their choice.
+            const parts = captainEv.pickParts(entry.captains, focus.week);
+            const pickedId = parts.picked;
+            // The default if they never pick. From 2027 the best bet by
+            // expected value, frozen below once this reminder names it
+            // (modules/captain-ev.js). Before 2027 the best average over the
+            // weeks BEFORE this one — the slice the scorer resolves at
+            // scoring time (modules/captain.js).
             const prior = ((entry && entry.weeklyScore) || []).filter(w => Number(w.week) < focus.week);
-            const autoId = pickedId != null ? null : autoCaptainTeamId(roster, prior);
+            let autoId = null;
+            if (pickedId == null) {
+                if (parts.frozenAuto != null) autoId = parts.frozenAuto;
+                else if (captainEv.evDefault(season)) {
+                    try {
+                        autoId = (await captainEv.captainOptions({ league: user.league, season, teamIds, week: focus.week })).best;
+                    } catch (e) {
+                        // No default named beats a wrong one; the lock sweep freezes it.
+                        console.log(`Push: captain options failed for ${user._id}: ${e && e.message}`);
+                    }
+                } else autoId = autoCaptainTeamId(roster, prior);
+            }
 
             const toTeam = id => {
                 const t = id != null ? byId.get(Number(id)) : null;
@@ -871,6 +889,13 @@ async function notifyFootballCaptainLocks(now) {
             // writing the row anyway would mean they never are.
             if (res.sent) {
                 try {
+                    // The team this reminder just NAMED is the team doubled if
+                    // they never pick: freeze it now, so the lock sweep can't
+                    // land on a different one (EV seasons only — before 2027
+                    // the default is resolved at scoring time).
+                    if (autoId != null && parts.frozenAuto == null && captainEv.evDefault(season)) {
+                        await captainEv.freezeAutoCaptain({ accountId: user._id, league: user.league, season, week: focus.week, teamId: autoId });
+                    }
                     // The ledger is a FRANCHISE field, and the read above
                     // already comes from there. This is the pairing the flag
                     // used to break: read the ledger from one place, write it to
