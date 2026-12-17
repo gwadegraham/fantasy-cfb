@@ -54,7 +54,10 @@ ApiKeyAuth.apiKey = CFBD_API_KEY;
 //                              hands each raw document to calculateScoreV1/V2, which
 //                              feeds evaluate() -> buildContext() in
 //                              modules/scoring-detectors.js. That reads
-//                              conferenceGame / homeConference / awayConference.
+//                              conferenceGame / homeConference / awayConference,
+//                              and `completed`: Claunts' first-round exit pays
+//                              only on a final game, so dropping it silently
+//                              takes 7 points from every first-round loser.
 //                              Drop them and nothing throws: isConference()
 //                              answers undefined, so a conference win banks the
 //                              NON-conference rule in the claunts model and

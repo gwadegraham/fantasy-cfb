@@ -15,10 +15,12 @@
 // here cannot drift from the one the live poller gates on.
 const { MAX_GAME_MS } = require('./game-window');
 
-// Fantasy points are re-scored on every live-poll tick with no `completed`
-// gate (see modules/score-update.js doLiveUpdate), so a team's points for an
+// Fantasy points are re-scored on every live-poll tick (see
+// modules/score-update.js doLiveUpdate), so a team's points for an
 // in-progress game are already correct in weeklyScore — nothing here has to
-// wait for a final, or recompute anything.
+// wait for a final, or recompute anything. One rule does wait inside the
+// engine: Claunts' first-round exit pays only once the game is final
+// (modules/scoring-detectors.js cfpFirstRoundLoss).
 
 // { '<teamId>:<gameId>': points } for one league season+week. Keyed by BOTH ids
 // because a team can appear in more than one week's entry and we only ever want
