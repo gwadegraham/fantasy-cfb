@@ -232,6 +232,8 @@ describe('every section the long scroll had is still on a tab', () => {
         expect(ftNote('ALLSTATE SUGAR BOWL - SEMIFINAL')).toBe('Allstate Sugar Bowl - Semifinal');
         expect(ftNote('CFP NATIONAL CHAMPIONSHIP PRESENTED BY AT&T')).toBe('CFP National Championship Presented by AT&T');
         expect(ftNote('SEC Championship')).toBe('SEC Championship');
+        expect(ftNote('SOFI HAWAII BOWL')).toBe('SoFi Hawaii Bowl');
+        expect(ftNote('DXL FRISCO BOWL')).toBe('DXL Frisco Bowl');
     });
 
     test('a season the team was not FBS says so on Stats, with no 0–0 record', () => {
@@ -441,6 +443,22 @@ describe('the owner lookup (#526 QA)', () => {
         expect(document.querySelector('.ft-hero').textContent).toContain('Not FBS in 2015');
         expect(document.querySelector('.ft-season').value).toBe('2015');
         expect(ftSchedule(ftPage.data)).toContain('Duke played no FBS games in 2015.');
+    });
+
+    // A team that joined FBS mid-league is no one's pick that year.
+    test('a not-FBS season shows no owner strip or season points, even in a league season', async () => {
+        await boot(answer([{ _id: 'u1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2015, franchiseName: 'Hogs', teams: [{ id: GT }] }] }]),
+            'graham-league', '/team?team=150&season=2015');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(ftPage.data.preLeague).toBe(true);
+        expect(document.querySelector('.ft-hero').textContent).not.toContain('Season pts');
+        expect(txt('.sp-own')).toBe('');
+    });
+
+    test('a year outside the stored range is not called "not FBS"', async () => {
+        await boot(answer([]), 'graham-league', '/team?team=150&season=2031');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(document.querySelector('.ft-hero').textContent).not.toContain('Not FBS');
     });
 
     test('a league season where no manager has the team is "Undrafted"', async () => {

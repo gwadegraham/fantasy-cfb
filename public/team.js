@@ -89,7 +89,11 @@ async function loadTeamPage() {
         // A season the team has no entry for (UAB had no team in 2015-16; an
         // FCS opponent has none at all) is still that season, not a silent
         // jump to the newest one: its games against FBS teams still show.
-        if (!seasonObj && /^\d{4}$/.test(seasonParam)) seasonObj = { season: Number(seasonParam), notFbs: true };
+        // Only inside the stored range (2014 to the team's newest season): a
+        // future or pre-2014 year is unknown, not "not FBS".
+        var newest = Math.max.apply(null, teamData.seasons.map(s => s.season || 0));
+        var asked = Number(seasonParam);
+        if (!seasonObj && /^\d{4}$/.test(seasonParam) && asked >= 2014 && asked < newest) seasonObj = { season: asked, notFbs: true };
     }
     if (!seasonObj) seasonObj = latestPlayedSeason(teamData.seasons) || teamData.seasons.at(-1);
 
@@ -107,7 +111,7 @@ async function loadTeamPage() {
     // request can't blank the whole page — each section falls back to a default.
     const results = await Promise.allSettled([
         getRecord(teamData.school, seasonYear),
-        getConferenceRecords(seasonYear, conference),
+        conference ? getConferenceRecords(seasonYear, conference) : [],
         getTeamLogos(),
         getRecruitingRankings(teamData.school, seasonYear),
         getScheduleGames(teamId, seasonYear),
@@ -117,12 +121,14 @@ async function loadTeamPage() {
         getTeamFantasyRank(teamId, seasonYear, leagueCode),
         getPlayerSeasonLeaders(teamData.school, seasonYear),
         getTeamSeasonStats(teamData.school, seasonYear),
-        getConferenceTeams(conference, seasonYear)
+        conference ? getConferenceTeams(conference, seasonYear) : []
     ]);
     const val = (i, fallback) => results[i].status === 'fulfilled' && results[i].value != null ? results[i].value : fallback;
     const conferenceRecords = val(1, []);
     const schedule = val(4, []);
-    const preLeague = val(7, null) === PRE_LEAGUE;
+    // A season the team was not FBS has nothing to draft: no owner strip,
+    // no season points, like a season before the league.
+    const preLeague = val(7, null) === PRE_LEAGUE || !!seasonObj.notFbs;
     schedule.sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
 
     renderTeamPage({
@@ -900,7 +906,7 @@ function ftNextUp(d, now) {
     if (g.outlet) note.push(ftIcon('broadcast') + ' ' + ftEsc(g.outlet));
     if (g.neutralSite && g.venue) note.push(ftEsc(g.venue));
     if (g.notes) note.push(ftEsc(ftNote(g.notes)));
-    var card = '<a class="sp-card sp-next" href="' + (g.id != null ? '/game/' + encodeURIComponent(g.id) : '/team?team=' + encodeURIComponent(o.id)) + '">'
+    var card = '<a class="sp-card sp-next" href="' + (g.id != null ? '/game/' + encodeURIComponent(g.id) : ftTeamHref(d, o.id)) + '">'
         + '<div class="sp-next-when">' + (started ? 'Under way' : ftEsc(formatDate(g.startTimeTbd, g.startDate))) + '</div>'
         + '<div class="sp-next-row"><span class="sp-next-opp"><span class="ft-v">' + o.mark + '</span>'
         + (rank ? '<span class="ft-rk">' + ftEsc(rank) + '</span> ' : '')
@@ -1000,12 +1006,16 @@ function ftWeekly(d) {
 // CFBD wrote bowl notes in capitals before 2020 ("ALLSTATE SUGAR BOWL -
 // SEMIFINAL"); shouted text is set in title case. Short all-caps words
 // (CFP, AT&T, VRBO) stay as they are.
+var FT_BRANDS = { SOFI: 'SoFi', PLAYSTATION: 'PlayStation', GODADDY: 'GoDaddy', LENDINGTREE: 'LendingTree',
+    TAXSLAYER: 'TaxSlayer', AUTOZONE: 'AutoZone', BAYCARE: 'BayCare', DIRECTV: 'DirecTV' };
 function ftNote(n) {
     n = String(n);
     if (n !== n.toUpperCase() || !/[A-Z]{4}/.test(n)) return n;
     return n.replace(/[A-Z][A-Z'.]*/g, function (w, at) {
-        if (/^(CFP|AT|T|VRBO|TCU|SMU|UCF|USA|II|III)$/.test(w)) return w;
-        if (at && /^(BY|OF|THE|AND|AT)$/.test(w)) return w.toLowerCase();
+        if (/^(CFP|T|VRBO|TCU|SMU|UCF|USA|II|III|DXL|FBC|NOVA|SERVPRO|LA)$/.test(w)) return w;
+        if (/^(SOFI|PLAYSTATION|GODADDY|LENDINGTREE|TAXSLAYER|AUTOZONE|BAYCARE|DIRECTV)$/.test(w)) return FT_BRANDS[w];
+        if (w === 'AT') return n.charAt(at + 2) === '&' ? w : (at ? 'at' : 'At');
+        if (at && /^(BY|OF|THE|AND)$/.test(w)) return w.toLowerCase();
         return w.charAt(0) + w.slice(1).toLowerCase();
     });
 }
