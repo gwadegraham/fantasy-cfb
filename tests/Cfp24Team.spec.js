@@ -228,6 +228,12 @@ describe('scoring the 24-team bracket from game notes (no bracket on file)', () 
         expect(scoring.evaluate('graham', teamId(1), qf, null, graham)).toBe(6);
     });
 
+    test('a quarterfinal host on a game with no season still does (the old assumption)', () => {
+        const qf = gameRow('QF1', 1, 8, { notes: 'College Football Playoff Quarterfinal at the Rose Bowl Game' });
+        delete qf.season;
+        expect(scoring.evaluate('graham', teamId(1), qf, null, graham)).toBe(12);
+    });
+
     test('a 2026 quarterfinal host still does (12-team field unchanged)', () => {
         const qf = gameRow('QF1', 1, 8, { notes: 'College Football Playoff Quarterfinal at the Rose Bowl Game', game: { season: 2026 } });
         expect(scoring.evaluate('graham', teamId(1), qf, null, graham)).toBe(12);
