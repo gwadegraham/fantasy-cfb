@@ -396,6 +396,26 @@ function projectBracketFromRankings(rankedTeams, season) {
 //
 // Keyed off teamCount rather than the `format` string so a rename of
 // "twelve_team_2025" doesn't silently drop a season the page handles fine.
+// A placeholder slot's teams, with the schedule's decided sides filled in.
+// Only a team the placeholder didn't have: its bye team stays, and a decided
+// winner fills the TBD side. A side goes in at its own index ([top, bottom],
+// better seed on the bottom): a 24-team quarterfinal starts with no teams, and
+// a 1 seed decided before the 8 seed's side must not be drawn on top.
+function mergeScheduledSides(teams, sides) {
+    const known = new Set((teams || []).filter(Boolean).map(t => Number(t.teamId)));
+    const add = (sides || []).map((x, i) => [x, i])
+        .filter(([x]) => x && x.teamId != null && !known.has(Number(x.teamId)));
+    if (!add.length) return teams;
+    const out = (teams && teams.length) ? teams.slice() : [null, null];
+    add.forEach(([x, at]) => {
+        const t = { teamId: x.teamId, school: x.school, seed: x.seed };
+        if (!out[at]) { out[at] = t; return; }
+        const i = out.findIndex(v => !v);
+        if (i > -1) out[i] = t; else if (out.length < 2) out.push(t);
+    });
+    return out;
+}
+
 function pageCanRender(bracket) {
     if (!bracket) return false;
     const n = bracket.teamCount != null ? bracket.teamCount
@@ -921,19 +941,7 @@ router.get('/bracket/:season/:league', async (req, res) => {
             const sched = !g.gameId ? scheduledBySlot.get(g.bracketSlot) : null;
             if (sched) {
                 g = { ...g, bowlName: g.bowlName || sched.bowlName };
-                // Only a team the placeholder didn't have: its bye team stays,
-                // and a decided first-round winner fills the TBD side.
-                const known = new Set((g.teams || []).filter(Boolean).map(t => Number(t.teamId)));
-                const add = sched.sides.filter(x => x.teamId != null && !known.has(Number(x.teamId)));
-                if (add.length) {
-                    const teams = (g.teams || []).slice();
-                    add.forEach(x => {
-                        const t = { teamId: x.teamId, school: x.school, seed: x.seed };
-                        const i = teams.findIndex(v => !v);
-                        if (i > -1) teams[i] = t; else if (teams.length < 2) teams.push(t);
-                    });
-                    g.teams = teams;
-                }
+                g.teams = mergeScheduledSides(g.teams, sched.sides);
             }
             const teams = (g.teams || []).map(gt => {
                 if (!gt) return null;
@@ -1098,3 +1106,4 @@ module.exports.projectBracketFromRankings = projectBracketFromRankings;
 module.exports.computeMaxFranchisePoints = computeMaxFranchisePoints;
 module.exports.buildPointsByRound = buildPointsByRound;
 module.exports.pageCanRender = pageCanRender;
+module.exports.mergeScheduledSides = mergeScheduledSides;

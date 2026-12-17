@@ -64,7 +64,8 @@ describe('a 2027 quarterfinal placeholder', () => {
         expect(qf1.contenders).not.toContain(1016);
     });
 
-    test('the season argument wins over a schedule read without its season', () => {
+    // The Scores tab reads the schedule with a projection that drops `season`.
+    test('a schedule read without its season still gets the 24-team slots from the argument', () => {
         const bare = { slots: schedule.slots };
         const [qf1] = placeholderGames({ schedule: bare, participants, games: [], season: 2027 });
         expect(qf1.sides[1].label).toBe('S1 / S16–S17 winner');

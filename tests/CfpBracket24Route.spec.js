@@ -145,3 +145,21 @@ describe('the best-case points search', () => {
         expect(best([16], claunts, 'claunts', { 17: 'first_round', 16: 'second_round' })).toBe(7);
     });
 });
+
+describe('a scheduled slot picking up its decided sides', () => {
+    const { mergeScheduledSides } = require('../routes/playoffs');
+    const side = (seed) => ({ teamId: 1000 + seed, school: 'S' + seed, seed, label: null });
+    const open = (label) => ({ teamId: null, school: null, seed: null, label });
+
+    test('24 teams: the 1 seed decided first still goes on the bottom', () => {
+        const teams = mergeScheduledSides([], [open('S8 / S9–S24 winner'), side(1)]);
+        expect(teams[0]).toBeNull();
+        expect(teams[1]).toMatchObject({ teamId: 1001 });
+    });
+
+    test('12 teams: the bye seed stays; the first-round winner fills the top', () => {
+        const bye = { teamId: 1001, school: 'S1', seed: 1 };
+        const teams = mergeScheduledSides([null, bye], [side(9), side(1)]);
+        expect(teams.map(t => t.seed)).toEqual([9, 1]);
+    });
+});
