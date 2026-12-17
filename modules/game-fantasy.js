@@ -28,15 +28,17 @@ function sideRead(game, which, owners, points) {
 }
 
 // The game as the scoring pass would see it if `teamId` won (or lost): the
-// same document with a 1–0 score filled in. Only the result is synthesised;
-// conference, season type, notes and week — everything the rules read — are
-// the game's own.
+// same document with a 1–0 score filled in, and marked final. Only the result
+// is synthesised; conference, season type, notes and week — everything the
+// rules read — are the game's own. `completed: true` matters: the stakes are
+// read before kickoff, and a rule that pays on a loss (Claunts' first-round
+// exit) does not fire on a game that isn't final.
 const { resolveCaptain } = require('./captain');
 
 function asResult(game, teamId, won) {
     const isHome = Number(game.homeId) === Number(teamId);
     const homeWins = isHome === won;
-    return Object.assign({}, game, { homePoints: homeWins ? 1 : 0, awayPoints: homeWins ? 0 : 1 });
+    return Object.assign({}, game, { homePoints: homeWins ? 1 : 0, awayPoints: homeWins ? 0 : 1, completed: true });
 }
 
 // { ifWin, ifLoss } for one side. `evaluate` is modules/scoring.js's, passed

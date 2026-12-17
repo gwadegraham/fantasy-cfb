@@ -185,6 +185,21 @@ describe('modules/game-fantasy.js', () => {
         expect(evaluate.mock.calls[0][0]).toBe('graham');
         expect(evaluate.mock.calls[0][1]).toBe(1);
     });
+
+    // The stakes are read before kickoff, on a game that is not final. Claunts'
+    // first-round exit only pays on a final game, so the "if it lost" result
+    // has to be marked final or the page would say a loss is worth nothing.
+    test('Claunts first round, before kickoff: a loss is worth the exit points', () => {
+        const { CLAUNTS_DEFAULTS } = require('../modules/scoring-defaults');
+        const cfg = resolveConfig('claunts-league', null);
+        const fr = {
+            id: 9, homeId: 1, awayId: 2, homeTeam: 'A', awayTeam: 'B', homePoints: null, awayPoints: null,
+            completed: false, seasonType: 'postseason', notes: 'College Football Playoff First Round Game',
+            conferenceGame: false
+        };
+        expect(stakeFor(scoring.evaluate, cfg, fr, 2, {}, null))
+            .toEqual({ ifWin: 0, ifLoss: CLAUNTS_DEFAULTS.cfpAppearance });
+    });
 });
 
 describe('the roster read is shared for a few seconds (#526 QA)', () => {

@@ -158,6 +158,11 @@ function buildContext(team, game, rankings, bracket, powerConferences) {
         bracket: bracket || null,
         isRegular: game.seasonType == "regular",
         won: won,
+        // `won` is false for a game not yet decided, the same as for a loss.
+        // That is harmless for every rule that pays on a win, but a rule that
+        // pays on a LOSS has to check this too. Hypothetical results (the draft
+        // projection, the pre-game stakes) set completed: true themselves.
+        final: game.completed === true,
         opponent: opponent,
         rankVal: rankValue(opponent, rankings),
         isConference: isConference(game),
@@ -195,8 +200,12 @@ const CONDITIONS = {
     bowlWin: (ctx) => ctx.won && isBowlGame(ctx.game, ctx.bracket),
 
     // CFP bracket. Appearance conditions fire win or lose; *Loss/*Win are gated.
+    // The Loss rule also waits for a final: before kickoff and while trailing,
+    // !won is true, so it paid Claunts' first-round EXIT points to all eight
+    // teams the moment the bracket was set, then took them back from each
+    // winner at the final whistle (Dec 2026).
     cfpFirstRound: (ctx) => isFirstRound(ctx.game, ctx.bracket),
-    cfpFirstRoundLoss: (ctx) => isFirstRound(ctx.game, ctx.bracket) && !ctx.won,
+    cfpFirstRoundLoss: (ctx) => isFirstRound(ctx.game, ctx.bracket) && ctx.final && !ctx.won,
     cfpQuarterfinal: (ctx) => isQuarterFinalist(ctx.game, ctx.bracket),
     cfpQuarterfinalTop4Bonus: (ctx) => isTop4Seed(ctx.game, ctx.team, ctx.bracket),
     cfpSemifinal: (ctx) => isSemiFinalist(ctx.game, ctx.bracket),

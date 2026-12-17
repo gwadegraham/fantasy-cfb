@@ -241,7 +241,7 @@ describe('CONDITIONS vocabulary', () => {
     });
 
     test('CFP bracket: appearance conditions fire regardless of result; *Loss/*Win are gated', () => {
-        const fr = game({ notes: 'CFP First Round', seasonType: 'postseason' });
+        const fr = game({ notes: 'CFP First Round', seasonType: 'postseason', completed: true });
         expect(CONDITIONS.cfpFirstRound(ctxFor(2, fr))).toBe(true);          // appearance, even as loser
         expect(CONDITIONS.cfpFirstRoundLoss(ctxFor(2, fr))).toBe(true);      // loser
         expect(CONDITIONS.cfpFirstRoundLoss(ctxFor(1, fr))).toBe(false);     // winner didn't lose
@@ -250,6 +250,21 @@ describe('CONDITIONS vocabulary', () => {
         expect(CONDITIONS.cfpQuarterfinal(ctxFor(2, qf))).toBe(true);
         expect(CONDITIONS.cfpQuarterfinalTop4Bonus(ctxFor(1, qf))).toBe(true);  // home = top-4 seed
         expect(CONDITIONS.cfpQuarterfinalTop4Bonus(ctxFor(2, qf))).toBe(false);
+    });
+
+    // Dec 2026 prod: with the bracket set and no game played, all eight
+    // first-round teams were banked Claunts' first-round EXIT points, and each
+    // winner would have lost them at the final whistle. Not won is not lost.
+    test('cfpFirstRoundLoss waits for a final: not before kickoff, not while trailing', () => {
+        const notes = { notes: 'CFP First Round', seasonType: 'postseason' };
+        const scheduled = game(Object.assign({}, notes, { completed: false, homePoints: null, awayPoints: null }));
+        expect(CONDITIONS.cfpFirstRoundLoss(ctxFor(1, scheduled))).toBe(false);
+        expect(CONDITIONS.cfpFirstRoundLoss(ctxFor(2, scheduled))).toBe(false);
+        // Appearance is still paid up front: it doesn't depend on the result.
+        expect(CONDITIONS.cfpFirstRound(ctxFor(2, scheduled))).toBe(true);
+
+        const live = game(Object.assign({}, notes, { completed: false, homePoints: 21, awayPoints: 7 }));
+        expect(CONDITIONS.cfpFirstRoundLoss(ctxFor(2, live))).toBe(false);  // trailing, not out yet
     });
 
     test('national title: appearance (Claunts) vs win-only (Graham) split', () => {
