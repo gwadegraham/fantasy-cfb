@@ -337,7 +337,8 @@ describe('loadTeamPage asks about the league being viewed', () => {
         window.ccLeagueCode = () => 'graham-league';
         const doc = { id: DUKE, school: 'Duke', mascot: 'Blue Devils', logos: [], seasons: [{ season: 2026, conference: 'ACC', weeklyScore: [{ week: 1 }] }] };
         // A basketball franchise owns basketball team 150 — Duke's football id.
-        const users = [{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, franchiseName: 'Bracket Busters', teams: [{ id: 150 }] }] }];
+        const users = [{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, franchiseName: 'Bracket Busters', teams: [{ id: 150 }] }] },
+            { _id: 'g1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2026, franchiseName: 'Hogs', teams: [{ id: GT }] }] }];
         global.fetch = jest.fn((url) => Promise.resolve({ status: 200, ok: true,
             json: () => Promise.resolve(/\/teams\/info\//.test(url) ? [doc] : /\/users\/season\//.test(url) ? users : []) }));
         ftPage.bound = false;
@@ -393,9 +394,24 @@ describe('the owner lookup (#526 QA)', () => {
         expect(txt('.sp-own')).toBe('');
     });
 
-    test('a lookup that answers with nobody is "Undrafted"', async () => {
-        await boot(answer([]));
+    test('a league season where no manager has the team is "Undrafted"', async () => {
+        await boot(answer([{ _id: 'u1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2026, franchiseName: 'Hogs', teams: [{ id: GT }] }] }]));
         expect(txt('.sp-own')).toContain('Undrafted');
+        expect(document.querySelector('.ft-rec').textContent).toMatch(/Season pts/);
+    });
+
+    // 2014-2022 are stored for their real results; the league played none of
+    // them, so nothing on the page may talk about a draft or fantasy points.
+    test('a season the league did not play: no owner strip, no season points, no points note', async () => {
+        await boot(answer([{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, teams: [{ id: GT }] }] }]));
+        expect(txt('.sp-own')).toBe('');
+        expect(document.querySelector('.ft-rec').textContent).not.toMatch(/Season pts/);
+        expect(document.getElementById('team-page').textContent).not.toMatch(/Season pts|Undrafted/);
+    });
+
+    test('the schedule drops its fantasy-points note for a season the league did not play', () => {
+        expect(ftSchedule(model())).toContain('fantasy points');
+        expect(ftSchedule(model({ preLeague: true }))).not.toContain('fantasy points');
     });
 
     test('an older season, whose rows carry no game id, still totals what was banked', async () => {

@@ -52,11 +52,20 @@ beforeEach(() => { jest.spyOn(console, 'log').mockImplementation(() => {}); });
 afterEach(() => { global.fetch = realFetch; jest.restoreAllMocks(); });
 
 describe('GET reads', () => {
-    test('GET /games returns all games', async () => {
-        await Game.create([gameDoc(), gameDoc({ id: 402, homeTeam: 'Iowa' })]);
-        const res = await request(app).get('/games');
+    // One season only: with 2014 on imported, every stored game would be a
+    // ~50MB response.
+    test('GET /games returns one season, the named one', async () => {
+        await Game.create([gameDoc(), gameDoc({ id: 402, homeTeam: 'Iowa' }), gameDoc({ id: 403, season: 2016 })]);
+        const res = await request(app).get('/games?season=2025');
         expect(res.status).toBe(200);
-        expect(res.body).toHaveLength(2);
+        expect(res.body.map(g => g.id).sort()).toEqual([401, 402]);
+        const old = await request(app).get('/games?season=2016');
+        expect(old.body.map(g => g.id)).toEqual([403]);
+    });
+
+    test('GET /games rejects a season that is not a number', async () => {
+        const res = await request(app).get('/games?season=abc');
+        expect(res.status).toBe(400);
     });
 
     test('GET /games/season/:season/team/:team filters by team and season', async () => {

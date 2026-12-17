@@ -234,6 +234,14 @@ module.exports = {
             functions: 100,
             lines: 100
         },
+        // Past football seasons (2014 on): every refusal is a branch, and each
+        // one is what stops a partial or wrong-season response being written.
+        "./modules/football-history-backfill.js": {
+            statements: 100,
+            branches: 100,
+            functions: 100,
+            lines: 100
+        },
         // Past NCAA tournaments for the bracket page: every refusal is a
         // branch, and each one is what stops a bad response being written.
         "./modules/hoops-ncaa-backfill.js": {

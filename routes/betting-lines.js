@@ -70,6 +70,36 @@ router.get('/:year', async (req, res) => {
     }
 });
 
+// One CFBD /lines row as a bulkWrite upsert, keyed on the CFBD line id (unique
+// per game), or null for a row with no id. Shared with the past-season import
+// (modules/football-history-backfill.js) so the two can never write different
+// shapes.
+function lineUpsertOp(bl) {
+    if (!bl || bl.id == null) return null;
+    return {
+        updateOne: {
+            filter: { id: bl.id },
+            update: { $set: {
+                id: bl.id,
+                season: bl.season,
+                seasonType: bl.seasonType,
+                week: bl.week,
+                startDate: bl.startDate,
+                homeTeam: bl.homeTeam,
+                homeConference: bl.homeConference,
+                homeClassification: bl.homeClassification,
+                homeScore: bl.homeScore,
+                awayTeam: bl.awayTeam,
+                awayConference: bl.awayConference,
+                awayClassification: bl.awayClassification,
+                awayScore: bl.awayScore,
+                lines: bl.lines
+            } },
+            upsert: true
+        }
+    };
+}
+
 //Getting All By Year & Saving to Database
 router.post('/new/:year', async (req, res) => {
     try {
@@ -90,30 +120,7 @@ router.post('/new/:year', async (req, res) => {
         // per game). The old code did a findOne + findOneAndUpdate PER line —
         // ~1,600 sequential round-trips for a full season, which blew past
         // Heroku's 30s request limit (H12) and killed the nightly scoring job.
-        const ops = allBettingLines
-            .filter(bl => bl && bl.id != null)
-            .map(bl => ({
-                updateOne: {
-                    filter: { id: bl.id },
-                    update: { $set: {
-                        id: bl.id,
-                        season: bl.season,
-                        seasonType: bl.seasonType,
-                        week: bl.week,
-                        startDate: bl.startDate,
-                        homeTeam: bl.homeTeam,
-                        homeConference: bl.homeConference,
-                        homeClassification: bl.homeClassification,
-                        homeScore: bl.homeScore,
-                        awayTeam: bl.awayTeam,
-                        awayConference: bl.awayConference,
-                        awayClassification: bl.awayClassification,
-                        awayScore: bl.awayScore,
-                        lines: bl.lines
-                    } },
-                    upsert: true
-                }
-            }));
+        const ops = allBettingLines.map(lineUpsertOp).filter(Boolean);
 
         const result = ops.length
             ? await Betting.bulkWrite(ops, { ordered: false })
@@ -127,3 +134,4 @@ router.post('/new/:year', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.lineUpsertOp = lineUpsertOp;

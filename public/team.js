@@ -113,11 +113,12 @@ async function loadTeamPage() {
         getTeamFantasyRank(teamId, seasonYear, leagueCode),
         getPlayerSeasonLeaders(teamData.school, seasonYear),
         getTeamSeasonStats(teamData.school, seasonYear),
-        getConferenceTeams(conference)
+        getConferenceTeams(conference, seasonYear)
     ]);
     const val = (i, fallback) => results[i].status === 'fulfilled' && results[i].value != null ? results[i].value : fallback;
     const conferenceRecords = val(1, []);
     const schedule = val(4, []);
+    const preLeague = val(7, null) === PRE_LEAGUE;
     schedule.sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
 
     renderTeamPage({
@@ -134,9 +135,12 @@ async function loadTeamPage() {
         schedule: schedule,
         rankings: val(5, []),
         bettingLines: val(6, []),
-        owner: val(7, null),
+        owner: preLeague ? null : val(7, null),
         // Whether the owner lookup answered at all (see getTeamOwner).
         ownerKnown: results[7].status === 'fulfilled',
+        // The league had no franchises this season (2014-2022 are stored for
+        // the real results only), so nothing fantasy applies to it.
+        preLeague: preLeague,
         fantasyRank: val(8, null),
         playerLeaders: val(9, null),
         teamStats: val(10, null),
@@ -146,9 +150,16 @@ async function loadTeamPage() {
     });
 }
 
+// What getTeamOwner answers for a season the league did not play. Seasons
+// back to 2014 are stored for their real results only
+// (modules/football-history-backfill.js), and "Undrafted, 2016" would claim a
+// draft that never happened.
+const PRE_LEAGUE = 'pre-league';
+
 // Find the fantasy manager who drafted this team in the given season/league.
 // Returns { name, franchiseName, userId, points } or null if undrafted /
-// unavailable; points is what the team banked for them, by game id.
+// unavailable, or PRE_LEAGUE when the league has no franchise that season;
+// points is what the team banked for them, by game id.
 async function getTeamOwner(teamId, seasonYear, leagueCode, school) {
     // A basketball league drafts no football teams. Its franchises' ids
     // collide with football's (#489), so searching them would "find" an
@@ -170,6 +181,7 @@ async function getTeamOwner(teamId, seasonYear, leagueCode, school) {
 
     {
         const scoped = users.filter(u => u.league === leagueCode);
+        if (!scoped.length) return PRE_LEAGUE;
         for (const user of scoped) {
             const season = ccSeasonOf.seasonOf(user, seasonYear);
             const owns = season?.teams?.some(t => String(t.id) === String(teamId));
@@ -487,8 +499,10 @@ async function getRankings (season) {
     return rankings;
 }
 
-async function getConferenceTeams (conference) {
-    var response = await fetch(`/teams/conference/${conference}`, {
+// That season's members, not today's: realignment moved most of the Pac-12
+// and Big 12 between the seasons this page can show.
+async function getConferenceTeams (conference, seasonYear) {
+    var response = await fetch(`/teams/conference/${encodeURIComponent(conference)}?season=${encodeURIComponent(seasonYear)}`, {
         method: 'GET',
         headers: {
         'Accept': 'application/json',
@@ -711,7 +725,7 @@ function ftHero(d) {
         + '<div class="ft-rec">'
         + '<div><div class="n">' + ftRec(rec && rec.total) + '</div><div class="l">Overall</div></div>'
         + (conf && conf !== 'FBS Independents' ? '<div><div class="n">' + ftRec(rec && rec.conferenceGames) + '</div><div class="l">' + ftEsc(conf) + '</div></div>' : '')
-        + '<div><div class="n" data-countup="' + score + '">' + score + '</div><div class="l">Season pts</div></div>'
+        + (d.preLeague ? '' : '<div><div class="n" data-countup="' + score + '">' + score + '</div><div class="l">Season pts</div></div>')
         + renderSeasonSelector(t.seasons, s.season)
         + '</div>'
         + (marks ? '<div class="ft-form" title="Most recent results">' + marks + '</div>' : '')
@@ -725,7 +739,7 @@ function ftOwnerStrip(d) {
     var lg = window.ccLeague;
     if (lg && typeof lg.sport === 'function' && lg.sport() !== 'football') return '';
     var league = lg && typeof lg.name === 'function' ? lg.name() : '';
-    if (d.ownerKnown === false) return '';
+    if (d.ownerKnown === false || d.preLeague) return '';
     if (!d.owner) {
         return '<div class="sp-own free"><div class="who"><b>Undrafted</b>' + (league ? ' in ' + ftEsc(league) : '')
             + ', ' + ftEsc(d.year) + '</div></div>';
@@ -897,7 +911,7 @@ function ftSeason(d) {
             + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
     };
     var rank = d.fantasyRank && score > 0 ? '#' + d.fantasyRank.rank + ' of ' + d.fantasyRank.total : '';
-    var tiles = tile('<span data-countup="' + score + '">' + score + '</span>', 'Season pts', rank);
+    var tiles = d.preLeague ? '' : tile('<span data-countup="' + score + '">' + score + '</span>', 'Season pts', rank);
     tiles += tile(d.recruiting && d.recruiting.rank != null ? '#' + ftEsc(d.recruiting.rank) : '—', 'Recruiting', '');
     if (s.expectedWins != null) {
         var expected = Number(s.expectedWins);
@@ -1048,6 +1062,7 @@ function ftSchedule(d) {
         }
         h += ftGameRow(d, g, points);
     });
+    if (d.preLeague) return h + '</div>';
     return h + '</div><p class="ft-explain">The last column is the fantasy points the team scored in each game'
         + (d.owner ? ', as banked for its manager.' : '.') + '</p>';
 }
