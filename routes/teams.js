@@ -155,12 +155,16 @@ router.get('/info/:id', async (req, res) => {
     }
 });
 
-// Getting All Teams from One Conference
+// Getting All Teams from One Conference, as it stood in ?season= (default the
+// active season). The team page's conference table is built from this list, so
+// a past season has to get that season's members: 2016's Pac-12, not 2026's.
 router.get('/conference/:conference', async (req, res) => {
+    const season = Number(req.query.season || activeSeason('football'));
+    if (!Number.isInteger(season)) return res.status(400).json({ message: 'Invalid season' });
     try {
         const teamName = await Team.find({seasons: {
             $elemMatch: {
-                season: activeSeason('football'),
+                season,
                 conference: req.params.conference
             }
         }});

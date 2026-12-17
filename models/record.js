@@ -60,4 +60,8 @@ const recordSchema = new mongoose.Schema({
     }
 });
 
+// The upsert key of routes/records.js and the past-season import; the team
+// page reads by year too.
+recordSchema.index({ year: 1, teamId: 1 });
+
 module.exports = mongoose.model('Record', recordSchema);

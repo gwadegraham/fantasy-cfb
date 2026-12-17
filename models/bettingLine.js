@@ -72,4 +72,9 @@ const bettingLine = new mongoose.Schema({
     }
 });
 
+// The upsert key of the nightly ingest and the past-season import, and the
+// game page's lookup. Not unique: prod predates it and is not checked for dupes.
+bettingLine.index({ id: 1 });
+bettingLine.index({ season: 1 });
+
 module.exports = mongoose.model('BettingLine', bettingLine);

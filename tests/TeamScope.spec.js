@@ -198,3 +198,30 @@ describe('GET /teams', () => {
         expect(full.body[0].seasons).toBeDefined();
     });
 });
+
+// The team page's conference table is built from this list. Past seasons (2014
+// on) are stored, and realignment moved teams between them, so the list has to
+// be the viewed season's members, not the active season's.
+describe('GET /teams/conference/:conference', () => {
+    const app = () => {
+        const a = express();
+        a.use('/teams', require('../routes/teams'));
+        return a;
+    };
+
+    test('lists the named season\'s members, defaulting to the active season', async () => {
+        await Team.create([
+            Object.assign(team(1, 'Utah', 'UTAH', 'fbs'), { seasons: [{ season: 2016, conference: 'Pac-12' }, { season: SEASON, conference: 'Big 12' }] }),
+            Object.assign(team(2, 'Oregon State', 'ORST', 'fbs'), { seasons: [{ season: 2016, conference: 'Pac-12' }, { season: SEASON, conference: 'Pac-12' }] })
+        ]);
+        const past = await request(app()).get('/teams/conference/Pac-12?season=2016');
+        expect(past.body.map(t => t.school).sort()).toEqual(['Oregon State', 'Utah']);
+        const now = await request(app()).get('/teams/conference/Pac-12');
+        expect(now.body.map(t => t.school)).toEqual(['Oregon State']);
+    });
+
+    test('a season that is not a number is refused', async () => {
+        const res = await request(app()).get('/teams/conference/Pac-12?season=abc');
+        expect(res.status).toBe(400);
+    });
+});

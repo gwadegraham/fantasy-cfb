@@ -88,10 +88,17 @@ const GAME_READ_FIELDS = {
     conferenceGame: 1, homeConference: 1, awayConference: 1
 };
 
-//Getting All
+// One season's games: ?season=YYYY, else the active one. It used to answer
+// EVERY stored game, which was merely wasteful with four seasons in the
+// collection and became a ~50MB response once past seasons (2014 on) were
+// imported by modules/football-history-backfill.js. The two per-game blobs the
+// live poller and gamecast grow (livePlays, wpSnapshots) stay out for the same
+// reason GAME_READ_FIELDS leaves them out.
 router.get('/', async (req, res) => {
+    const season = Number(req.query.season || activeSeason('football'));
+    if (!Number.isInteger(season)) return res.status(400).json({ message: 'Invalid season' });
     try {
-        const games = await Game.find();
+        const games = await Game.find({ season }, { livePlays: 0, wpSnapshots: 0 }).lean();
         res.json(games);
     } catch (err) {
         res.status(500).json({message: err.message});
@@ -1364,3 +1371,4 @@ router.get('/plays/:gameId', async (req, res) => {
 module.exports = router;
 module.exports.GAME_READ_FIELDS = GAME_READ_FIELDS;
 module.exports.MAX_TEAM_IDS = MAX_TEAM_IDS;
+module.exports.buildGameUpsertOp = buildGameUpsertOp;

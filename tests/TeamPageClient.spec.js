@@ -215,8 +215,46 @@ describe('every section the long scroll had is still on a tab', () => {
     });
 
     test('Stats says so when there is nothing yet', () => {
-        render(model({ playerLeaders: null, teamStats: null }), { hash: 'stats' });
+        const unplayed = model().schedule.map(g => Object.assign({}, g, { completed: false }));
+        render(model({ playerLeaders: null, teamStats: null, schedule: unplayed }), { hash: 'stats' });
         expect(txt('.ft-panel .sp-empty')).toContain('arrive once the season kicks off');
+    });
+
+    test('a stat CFBD does not carry for the season is left out, not shown as 0.0', () => {
+        const teamStats = { team: 'Duke', games: 12, stats: { totalYards: 4800, thirdDowns: 100, thirdDownConversions: 40 } };
+        render(model({ teamStats }), { hash: 'stats' });
+        expect(txt('.ft-panel')).not.toContain('Sacks / game');
+        render(model({ teamStats: { team: 'Duke', games: 12, stats: Object.assign({ sacks: 24 }, teamStats.stats) } }), { hash: 'stats' });
+        expect(txt('.ft-panel')).toContain('Sacks / game2.0');
+    });
+
+    test('an all-caps CFBD bowl note is set in title case; mixed case is left alone', () => {
+        expect(ftNote('ALLSTATE SUGAR BOWL - SEMIFINAL')).toBe('Allstate Sugar Bowl - Semifinal');
+        expect(ftNote('CFP NATIONAL CHAMPIONSHIP PRESENTED BY AT&T')).toBe('CFP National Championship Presented by AT&T');
+        expect(ftNote('SEC Championship')).toBe('SEC Championship');
+        expect(ftNote('SOFI HAWAII BOWL')).toBe('SoFi Hawaii Bowl');
+        expect(ftNote('DXL FRISCO BOWL')).toBe('DXL Frisco Bowl');
+    });
+
+    test('a season the team was not FBS says so on Stats, with no 0–0 record', () => {
+        const d = model({ seasonObj: { season: 2015, notFbs: true }, schedule: [], record: null, year: 2015, teamStats: null, playerLeaders: null });
+        expect(ftStats(d)).toContain('was not an FBS team in 2015');
+        expect(ftHero(d)).not.toContain('Overall');
+    });
+
+    test('on a named season, links to other teams keep it', () => {
+        render(model({ pinned: true, year: 2016 }), { hash: 'schedule' });
+        const links = [...document.querySelectorAll('.ft-panel a.ft-team')].map(a => a.getAttribute('href'));
+        expect(links.length).toBeGreaterThan(0);
+        expect(links.every(h => /&season=2016$/.test(h))).toBe(true);
+        render(model(), { hash: 'schedule' });
+        expect(document.querySelector('.ft-panel a.ft-team').getAttribute('href')).not.toContain('season=');
+    });
+
+    // A past season has no kickoff to wait for.
+    test('Stats for a played season with nothing stored says it is not on file', () => {
+        render(model({ playerLeaders: null, teamStats: null, year: 2016 }), { hash: 'stats' });
+        expect(txt('.ft-panel .sp-empty')).toBe('No team stats or season leaders on file for 2016.');
     });
 
     test('a finished regular season shows wins against the projection', () => {
@@ -337,7 +375,8 @@ describe('loadTeamPage asks about the league being viewed', () => {
         window.ccLeagueCode = () => 'graham-league';
         const doc = { id: DUKE, school: 'Duke', mascot: 'Blue Devils', logos: [], seasons: [{ season: 2026, conference: 'ACC', weeklyScore: [{ week: 1 }] }] };
         // A basketball franchise owns basketball team 150 — Duke's football id.
-        const users = [{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, franchiseName: 'Bracket Busters', teams: [{ id: 150 }] }] }];
+        const users = [{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, franchiseName: 'Bracket Busters', teams: [{ id: 150 }] }] },
+            { _id: 'g1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2026, franchiseName: 'Hogs', teams: [{ id: GT }] }] }];
         global.fetch = jest.fn((url) => Promise.resolve({ status: 200, ok: true,
             json: () => Promise.resolve(/\/teams\/info\//.test(url) ? [doc] : /\/users\/season\//.test(url) ? users : []) }));
         ftPage.bound = false;
@@ -349,10 +388,10 @@ describe('loadTeamPage asks about the league being viewed', () => {
 });
 
 describe('the owner lookup (#526 QA)', () => {
-    const boot = async (fetchImpl, code = 'graham-league') => {
+    const boot = async (fetchImpl, code = 'graham-league', url = '/team?team=150') => {
         window.ccSeasonOf = require('../public/season-of.js');
         window.localStorage.clear();
-        window.history.replaceState(null, '', '/team?team=150');
+        window.history.replaceState(null, '', url);
         document.head.innerHTML = '<title>Team</title>';
         document.body.innerHTML = '<main class="sp-page ft" id="team-page"></main>';
         window.ccLeague = { sport: () => 'football', name: () => 'The Polar Depressed', title: (p) => p };
@@ -393,9 +432,53 @@ describe('the owner lookup (#526 QA)', () => {
         expect(txt('.sp-own')).toBe('');
     });
 
-    test('a lookup that answers with nobody is "Undrafted"', async () => {
-        await boot(answer([]));
+    // UAB had no team in 2015; the page must say so, not show 2026 under a
+    // 2015 URL.
+    test('a named season the team has no entry for stays that season', async () => {
+        const urls = [];
+        await boot(url => { urls.push(url); return answer([])(url); }, 'graham-league', '/team?team=150&season=2015');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(urls.some(u => /\/games\/season\/2015\//.test(u))).toBe(true);
+        expect(urls.some(u => /\/games\/season\/2026\//.test(u))).toBe(false);
+        expect(document.querySelector('.ft-hero').textContent).toContain('Not FBS in 2015');
+        expect(document.querySelector('.ft-season').value).toBe('2015');
+        expect(ftSchedule(ftPage.data)).toContain('Duke played no FBS games in 2015.');
+    });
+
+    // A team that joined FBS mid-league is no one's pick that year.
+    test('a not-FBS season shows no owner strip or season points, even in a league season', async () => {
+        await boot(answer([{ _id: 'u1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2015, franchiseName: 'Hogs', teams: [{ id: GT }] }] }]),
+            'graham-league', '/team?team=150&season=2015');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(ftPage.data.preLeague).toBe(true);
+        expect(document.querySelector('.ft-hero').textContent).not.toContain('Season pts');
+        expect(txt('.sp-own')).toBe('');
+    });
+
+    test('a year outside the stored range is not called "not FBS"', async () => {
+        await boot(answer([]), 'graham-league', '/team?team=150&season=2031');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(document.querySelector('.ft-hero').textContent).not.toContain('Not FBS');
+    });
+
+    test('a league season where no manager has the team is "Undrafted"', async () => {
+        await boot(answer([{ _id: 'u1', league: 'graham-league', firstName: 'G', seasons: [{ season: 2026, franchiseName: 'Hogs', teams: [{ id: GT }] }] }]));
         expect(txt('.sp-own')).toContain('Undrafted');
+        expect(document.querySelector('.ft-rec').textContent).toMatch(/Season pts/);
+    });
+
+    // 2014-2022 are stored for their real results; the league played none of
+    // them, so nothing on the page may talk about a draft or fantasy points.
+    test('a season the league did not play: no owner strip, no season points, no points note', async () => {
+        await boot(answer([{ _id: 'h1', league: 'hoops-league', firstName: 'H', seasons: [{ season: 2026, teams: [{ id: GT }] }] }]));
+        expect(txt('.sp-own')).toBe('');
+        expect(document.querySelector('.ft-rec').textContent).not.toMatch(/Season pts/);
+        expect(document.getElementById('team-page').textContent).not.toMatch(/Season pts|Undrafted/);
+    });
+
+    test('the schedule drops its fantasy-points note for a season the league did not play', () => {
+        expect(ftSchedule(model())).toContain('fantasy points');
+        expect(ftSchedule(model({ preLeague: true }))).not.toContain('fantasy points');
     });
 
     test('an older season, whose rows carry no game id, still totals what was banked', async () => {

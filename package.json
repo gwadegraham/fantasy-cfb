@@ -13,7 +13,8 @@
     "migrate:accounts": "node ./scripts/migrate-accounts.js",
     "hoops:styles": "node ./scripts/run-hoops-styles.js",
     "hoops:turnover": "node ./scripts/run-hoops-turnover.js",
-    "hoops:ncaa-backfill": "node ./scripts/run-hoops-ncaa-backfill.js"
+    "hoops:ncaa-backfill": "node ./scripts/run-hoops-ncaa-backfill.js",
+    "football:history": "node ./scripts/run-football-history-backfill.js"
   },
   "author": "",
   "license": "ISC",
