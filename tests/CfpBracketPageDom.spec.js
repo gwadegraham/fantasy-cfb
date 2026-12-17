@@ -524,3 +524,67 @@ describe('jumping to the sections below', () => {
         links.forEach(sel => expect(root.querySelector(sel)).not.toBeNull());
     });
 });
+
+// The 24-team bracket (2027+): a Second Round column between the First Round
+// and the quarterfinals, and the bye bonus on the Second Round.
+describe('a 24-team bracket', () => {
+    const fmt24 = { teamCount: 24, rounds: ['first_round', 'second_round', 'quarterfinal', 'semifinal', 'championship'],
+        byeCount: 8, byeEntryRound: 'second_round' };
+    const slot = (round, n, teams) => ({ gameId: null, round, bracketSlot: `${round}-${n}`, roundOrder: n,
+        bowlName: null, projectedVenue: null, feedsFrom: null, teams, game: null });
+    const t = (teamId, seed) => ({ teamId, school: 'Seed ' + seed, seed, firstRoundBye: seed <= 8,
+        logos: [`http://x/${teamId}.png`], color: '112233', owner: null, score: null });
+    function payload24(overrides) {
+        const games = [];
+        for (let i = 1; i <= 8; i++) games.push(slot('first_round', i, [t(100 + 33 - (8 + i), 33 - (8 + i)), t(100 + 8 + i, 8 + i)]));
+        for (let i = 1; i <= 8; i++) games.push(slot('second_round', i, [null, t(100 + i, i)]));
+        for (let i = 1; i <= 4; i++) games.push(slot('quarterfinal', i, []));
+        games.push(slot('semifinal', 1, []), slot('semifinal', 2, []), slot('championship', 1, []));
+        return payload(Object.assign({
+            season: 2027, format: 'twenty_four_team_projected', status: 'projected', projected: true,
+            champion: null, cfpFormat: fmt24, games,
+            pointsByRound: { first_round: 6, second_round: 6, quarterfinal: 6, semifinal: 6, championship: 10,
+                quarterfinalByeBonus: 6, championshipMode: 'win' }
+        }, overrides || {}));
+    }
+
+    test('draws five round columns, the Second Round second', async () => {
+        const el = await renderPage(payload24(), { activeSeason: 2027 });
+        const col = (n) => el.querySelectorAll(`.cfp-bracket-grid .cfp-gc-${n} .cfp-matchup`);
+        expect(el.querySelector('.cfp-bracket-grid--5')).not.toBeNull();
+        expect(col(1)).toHaveLength(8);
+        expect(col(2)).toHaveLength(8);
+        expect(col(3)).toHaveLength(4);
+        expect(col(4)).toHaveLength(2);
+        expect(col(5)).toHaveLength(1);
+        expect(el.querySelector('.cfp-gc-2 .cfp-round-label').textContent).toBe('Second Round');
+    });
+
+    test('the bye bonus shows on Second Round games, not quarterfinals', async () => {
+        const el = await renderPage(payload24(), { activeSeason: 2027 });
+        expect(el.querySelectorAll('.cfp-bracket-grid .cfp-gc-2 .cfp-bye-bonus')).toHaveLength(8);
+        expect(el.querySelectorAll('.cfp-bracket-grid .cfp-gc-3 .cfp-bye-bonus')).toHaveLength(0);
+    });
+
+    test('phones get five short tabs', async () => {
+        const el = await renderPage(payload24(), { activeSeason: 2027 });
+        const tabs = [...el.querySelectorAll('.cfp-round-tab')].map(b => b.textContent);
+        expect(tabs).toEqual(['Round 1', 'Round 2', 'Quarters', 'Semis', 'Final']);
+    });
+
+    test('the points table lists the Second Round and the top-8 bye bonus', async () => {
+        const el = await renderPage(payload24(), { activeSeason: 2027 });
+        const rows = [...el.querySelectorAll('.cfp-points-table tbody tr')].map(r => r.textContent);
+        expect(rows.some(r => r.startsWith('Second Round6') && r.includes('top-8 seeds'))).toBe(true);
+        expect(rows.some(r => r.startsWith('Quarterfinal') && r.includes('bye'))).toBe(false);
+    });
+
+    test('Claunts shows one "out before the Quarterfinals" row, not two zeros', async () => {
+        const el = await renderPage(payload24({ model: 'claunts',
+            pointsByRound: { first_round: 0, second_round: 0, quarterfinal: 8, semifinal: 9, championship: 10,
+                first_round_loss: 7, championshipMode: 'enter' } }), { activeSeason: 2027 });
+        const rows = [...el.querySelectorAll('.cfp-points-table tbody tr')].map(r => r.textContent);
+        expect(rows).toContain('Out before the Quarterfinals7');
+        expect(rows.some(r => r.startsWith('Second Round'))).toBe(false);
+    });
+});

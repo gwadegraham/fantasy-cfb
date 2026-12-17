@@ -146,6 +146,11 @@ html.cfp-page, .cfp-page body {
 .cfp-gc-2 { grid-column: 2; }
 .cfp-gc-3 { grid-column: 3; }
 .cfp-gc-4 { grid-column: 4; align-items: center; }
+/* The 24-team bracket (2027+) adds a Second Round column. */
+.cfp-bracket-grid--5 { grid-template-columns: 1fr 1fr 1fr 1fr auto; min-width: 1440px; }
+.cfp-bracket-grid--5 .cfp-gc-4 { align-items: stretch; }
+.cfp-gc-5 { grid-column: 5; }
+.cfp-gc-champ { align-items: center; }
 
 /* ---- CFP logo between semifinals ---- */
 .cfp-logo-divider {
@@ -874,7 +879,8 @@ html.cfp-page, .cfp-page body {
 
 /* Desktop matchup widths */
 @media (min-width: 960px) {
-    .cfp-gc-4 .cfp-matchup { width: 260px; }
+    /* The title-game column: column 4 of 12 teams, column 5 of 24. */
+    .cfp-gc-champ .cfp-matchup { width: 260px; }
 }
 
 /* ---- Responsive tweaks ---- */

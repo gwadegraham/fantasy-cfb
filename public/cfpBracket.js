@@ -36,6 +36,7 @@
     function roundLabel(round) {
         var labels = {
             first_round: 'First Round',
+            second_round: 'Second Round',
             quarterfinal: 'Quarterfinals',
             semifinal: 'Semifinals',
             championship: 'National Championship'
@@ -46,6 +47,7 @@
     function roundShortLabel(round) {
         var labels = {
             first_round: 'R1',
+            second_round: 'R2',
             quarterfinal: 'QF',
             semifinal: 'SF',
             championship: 'CHAMP'
@@ -53,10 +55,19 @@
         return labels[round] || round;
     }
 
-    // Phone tab names: short enough that all four fit across 375px.
-    function roundTabLabel(round) {
-        var labels = { first_round: 'First Round', quarterfinal: 'Quarters', semifinal: 'Semis', championship: 'Final' };
+    // Phone tab names: short enough that all four fit across 375px. The
+    // 24-team bracket (2027+) has five rounds, so its opening two go short.
+    function roundTabLabel(round, roundCount) {
+        var labels = roundCount > 4
+            ? { first_round: 'Round 1', second_round: 'Round 2', quarterfinal: 'Quarters', semifinal: 'Semis', championship: 'Final' }
+            : { first_round: 'First Round', quarterfinal: 'Quarters', semifinal: 'Semis', championship: 'Final' };
         return labels[round] || round;
+    }
+
+    // The payload's bracket shape; a payload from before it carried one is the
+    // 12-team bracket.
+    function cfpFormat(data) {
+        return data.cfpFormat || { teamCount: 12, rounds: ['first_round', 'quarterfinal', 'semifinal', 'championship'], byeCount: 4, byeEntryRound: 'quarterfinal' };
     }
 
     // The round a phone opens on: the first with a game not yet final, so in
@@ -192,7 +203,7 @@
 
         var roundPts = data.pointsByRound[bracketGame.round] || 0;
         var ptsLabel = roundPts ? '+' + roundPts + ' pts' : '';
-        if (bracketGame.round === 'quarterfinal' && data.pointsByRound.quarterfinalByeBonus) {
+        if (bracketGame.round === cfpFormat(data).byeEntryRound && data.pointsByRound.quarterfinalByeBonus) {
             ptsLabel += ' <span class="cfp-bye-bonus">(+' + data.pointsByRound.quarterfinalByeBonus + ' bye bonus)</span>';
         }
 
@@ -454,58 +465,48 @@
         html += '</div>';
 
         // Sort games by round/order
-        var roundOrder = { first_round: 0, quarterfinal: 1, semifinal: 2, championship: 3 };
+        var fmt = cfpFormat(data);
+        var roundOrder = { first_round: 0, second_round: 1, quarterfinal: 2, semifinal: 3, championship: 4 };
         var games = (data.games || []).slice().sort(function (a, b) {
             var rd = (roundOrder[a.round] || 0) - (roundOrder[b.round] || 0);
             return rd !== 0 ? rd : ((a.roundOrder || 0) - (b.roundOrder || 0));
         });
+        var byRound = fmt.rounds.map(function (r) {
+            return games.filter(function (g) { return g.round === r; });
+        });
 
-        var firstRound = games.filter(function (g) { return g.round === 'first_round'; });
-        var quarterfinals = games.filter(function (g) { return g.round === 'quarterfinal'; });
-        var semifinals = games.filter(function (g) { return g.round === 'semifinal'; });
-        var championship = games.filter(function (g) { return g.round === 'championship'; });
-
-        // Bracket visualization — linear left-to-right: FR → QF → SF → Championship
+        // Bracket visualization — linear left-to-right, a column per round:
+        // FR → QF → SF → Championship, with a Second Round column from 2027.
         html += '<div class="cfp-bracket-wrap">';
-        html += '<div class="cfp-bracket-grid">';
+        html += '<div class="cfp-bracket-grid' + (fmt.rounds.length > 4 ? ' cfp-bracket-grid--5' : '') + '">';
 
-        // Col 1: First Round (4 games)
-        html += '<div class="cfp-round-col cfp-gc-1">';
-        html += '<div class="cfp-round-label">' + roundLabel('first_round') + '</div>';
-        firstRound.forEach(function (g) { html += matchupCard(g, data); });
-        html += '</div>';
-
-        // Col 2: Quarterfinals (4 games)
-        html += '<div class="cfp-round-col cfp-gc-2">';
-        html += '<div class="cfp-round-label">' + roundLabel('quarterfinal') + '</div>';
-        quarterfinals.forEach(function (g) { html += matchupCard(g, data); });
-        html += '</div>';
-
-        // Col 3: Semifinals (2 games) with CFP logo between
-        html += '<div class="cfp-round-col cfp-gc-3">';
-        html += '<div class="cfp-round-label">' + roundLabel('semifinal') + '</div>';
-        if (semifinals[0]) html += matchupCard(semifinals[0], data);
-        html += '<div class="cfp-logo-divider"><img src="/images/cfp.svg" alt="College Football Playoff" class="cfp-logo-img"></div>';
-        if (semifinals[1]) html += matchupCard(semifinals[1], data);
-        html += '</div>';
-
-        // Col 4: Championship + champion display
-        html += '<div class="cfp-round-col cfp-gc-4">';
-        html += '<div class="cfp-round-label">' + roundLabel('championship') + '</div>';
-        championship.forEach(function (g) { html += matchupCard(g, data); });
-        if (data.champion) {
-            var champTeam = (data.participants || []).find(function (p) { return p.teamId === data.champion.teamId; });
-            if (champTeam) {
-                var champColor = colorHex(champTeam.color) || 'var(--cc-amber)';
-                html += '<div class="cfp-champion" style="--champ-color:' + champColor + '">';
-                html += '<div class="cfp-champion-crown"><i class="fas fa-crown"></i></div>';
-                html += '<img src="' + logo(champTeam.logos) + '" class="cfp-champion-logo">';
-                html += '<div class="cfp-champion-name">' + escapeHtml(champTeam.school) + '</div>';
-                html += '<div class="cfp-champion-label">National Champions</div>';
-                html += '</div>';
+        fmt.rounds.forEach(function (round, i) {
+            var col = i + 1;
+            var roundGames = byRound[i];
+            html += '<div class="cfp-round-col cfp-gc-' + col + (round === 'championship' ? ' cfp-gc-champ' : '') + '">';
+            html += '<div class="cfp-round-label">' + roundLabel(round) + '</div>';
+            if (round === 'semifinal') {
+                // The two semifinals with the CFP logo between
+                if (roundGames[0]) html += matchupCard(roundGames[0], data);
+                html += '<div class="cfp-logo-divider"><img src="/images/cfp.svg" alt="College Football Playoff" class="cfp-logo-img"></div>';
+                if (roundGames[1]) html += matchupCard(roundGames[1], data);
+            } else {
+                roundGames.forEach(function (g) { html += matchupCard(g, data); });
             }
-        }
-        html += '</div>';
+            if (round === 'championship' && data.champion) {
+                var champTeam = (data.participants || []).find(function (p) { return p.teamId === data.champion.teamId; });
+                if (champTeam) {
+                    var champColor = colorHex(champTeam.color) || 'var(--cc-amber)';
+                    html += '<div class="cfp-champion" style="--champ-color:' + champColor + '">';
+                    html += '<div class="cfp-champion-crown"><i class="fas fa-crown"></i></div>';
+                    html += '<img src="' + logo(champTeam.logos) + '" class="cfp-champion-logo">';
+                    html += '<div class="cfp-champion-name">' + escapeHtml(champTeam.school) + '</div>';
+                    html += '<div class="cfp-champion-label">National Champions</div>';
+                    html += '</div>';
+                }
+            }
+            html += '</div>';
+        });
 
         html += '</div>'; // bracket-grid
         html += '</div>'; // bracket-wrap
@@ -515,7 +516,7 @@
         // the page, so a swipe that started on it never reached Playoff Stakes.
         // Here nothing scrolls sideways: up/down is always the page, and a
         // sideways swipe changes round.
-        var rounds = [firstRound, quarterfinals, semifinals, championship].filter(function (r) { return r.length; });
+        var rounds = byRound.filter(function (r) { return r.length; });
         if (phoneRound == null || phoneRound >= rounds.length) phoneRound = currentRoundIndex(rounds);
 
         var viewerId = (typeof userState !== 'undefined' && userState && userState.user_metadata && userState.user_metadata.metadata) ? (userState.user_metadata.metadata.userId || '') : '';
@@ -545,7 +546,7 @@
         rounds.forEach(function (r, i) {
             var on = i === phoneRound;
             html += '<button type="button" role="tab" class="cfp-round-tab' + (on ? ' active' : '') + '" data-round-i="' + i + '"' +
-                    ' aria-selected="' + on + '">' + roundTabLabel(r[0].round) + '</button>';
+                    ' aria-selected="' + on + '">' + roundTabLabel(r[0].round, fmt.rounds.length) + '</button>';
         });
         html += '</div>';
         rounds.forEach(function (roundGames, i) {
@@ -625,22 +626,28 @@
         html += '<table class="cfp-points-table">';
         html += '<thead><tr><th>Round</th><th>Points</th></tr></thead><tbody>';
 
-        var roundKeys = ['first_round', 'quarterfinal', 'semifinal', 'championship'];
-        var roundNames = { first_round: 'First Round', quarterfinal: 'Quarterfinal', semifinal: 'Semifinal', championship: 'Championship' };
+        var roundKeys = fmt.rounds;
+        var roundNames = { first_round: 'First Round', second_round: 'Second Round', quarterfinal: 'Quarterfinal', semifinal: 'Semifinal', championship: 'Championship' };
         roundKeys.forEach(function (rk) {
             var pts = data.pointsByRound[rk];
-            // Claunts pays for a first-round EXIT, not for turning up, so it
-            // reports first_round: 0 alongside a first_round_loss. The test used
-            // to be `pts == null`, which that 0 never satisfies — so the table
-            // printed "First Round 0" and the exit value was never shown at all.
-            if (rk === 'first_round' && !pts && data.pointsByRound.first_round_loss) {
-                html += '<tr><td>First Round (exit)</td><td class="cfp-pts-val">' + data.pointsByRound.first_round_loss + '</td></tr>';
+            // Claunts pays for going out before the quarterfinals, not for
+            // turning up, so it reports first_round: 0 alongside a
+            // first_round_loss. The test used to be `pts == null`, which that 0
+            // never satisfies — so the table printed "First Round 0" and the
+            // exit value was never shown at all. With a Second Round (2027+)
+            // the one exit value covers both rounds, so it is shown once.
+            var early = rk === 'first_round' || rk === 'second_round';
+            if (early && !pts && data.pointsByRound.first_round_loss) {
+                if (rk === 'first_round') {
+                    var exitLabel = fmt.rounds.indexOf('second_round') > -1 ? 'Out before the Quarterfinals' : 'First Round (exit)';
+                    html += '<tr><td>' + exitLabel + '</td><td class="cfp-pts-val">' + data.pointsByRound.first_round_loss + '</td></tr>';
+                }
                 return;
             }
             if (pts != null) {
                 var extra = '';
-                if (rk === 'quarterfinal' && data.pointsByRound.quarterfinalByeBonus) {
-                    extra = ' <span class="cfp-bye-bonus-note">(+' + data.pointsByRound.quarterfinalByeBonus + ' bye bonus for top-4 seeds)</span>';
+                if (rk === fmt.byeEntryRound && data.pointsByRound.quarterfinalByeBonus) {
+                    extra = ' <span class="cfp-bye-bonus-note">(+' + data.pointsByRound.quarterfinalByeBonus + ' bye bonus for top-' + fmt.byeCount + ' seeds)</span>';
                 }
                 html += '<tr><td>' + roundNames[rk] + '</td><td class="cfp-pts-val">' + pts + extra + '</td></tr>';
             }
