@@ -879,7 +879,8 @@ html.cfp-page, .cfp-page body {
 
 /* Desktop matchup widths */
 @media (min-width: 960px) {
-    .cfp-gc-4 .cfp-matchup { width: 260px; }
+    /* The title-game column: column 4 of 12 teams, column 5 of 24. */
+    .cfp-gc-champ .cfp-matchup { width: 260px; }
 }
 
 /* ---- Responsive tweaks ---- */

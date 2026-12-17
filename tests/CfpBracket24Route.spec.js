@@ -125,6 +125,15 @@ describe('the best-case points search', () => {
         expect(best([16], claunts, 'claunts')).toBe(27);
     });
 
+    // Seed 8 has a bye in the 24-team field and none in the 12-team one, and
+    // its bonus is paid in the Second Round: these fail if the search puts it
+    // back at the quarterfinal or keeps the top-4 cut.
+    test('Graham: seed 8 gets the bye bonus in the Second Round', () => {
+        expect(best([8], graham, 'graham')).toBe(34);
+        // 9 beat 24, then beat seed 8: 6 for the round + 6 bye bonus, no more.
+        expect(best([8], graham, 'graham', { 24: 'first_round', 8: 'second_round' })).toBe(12);
+    });
+
     test('two teams that meet in the Second Round: both bank their way in, one goes on', () => {
         // Seed 1: SR 6 + bye 6. Seed 16: FR 6 + SR 6. One of them then wins QF, SF and the title: 6 + 6 + 10.
         expect(best([1, 16], graham, 'graham')).toBe(12 + 12 + 22);
