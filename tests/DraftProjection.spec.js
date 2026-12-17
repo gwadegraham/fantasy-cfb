@@ -100,6 +100,15 @@ describe('CFP bracket model', () => {
         expect(low).toBeGreaterThanOrEqual(0);
         expect(high).toBeGreaterThan(low);
     });
+
+    // Claunts pays a first-round EXIT, and that rule only fires on a final
+    // game. The synthesized loss must say it is final, or a sure first-round
+    // loser projects to 0 playoff points instead of the exit value.
+    it('Claunts: a certain first-round loser projects to the exit points', () => {
+        const { CLAUNTS_DEFAULTS } = require('../modules/scoring-defaults');
+        // make prob 1, no bye, never wins a playoff game
+        expect(expectedCfpPoints(9, 1, 0, 0, {}, CLAUNTS)).toBeCloseTo(CLAUNTS_DEFAULTS.cfpAppearance);
+    });
 });
 
 describe('absolute per-league bands', () => {

@@ -122,11 +122,15 @@ function makeFallback(rank) {
 }
 
 // --- synthetic games -----------------------------------------------------
+// Each is a DECIDED game, so each says completed: true. A rule that pays on a
+// loss (Claunts' first-round exit) only fires on a final game, and would read
+// a synthetic loss as "not played yet" without it.
 function synthWin(game, teamId) {
     const isHome = game.homeId === teamId;
     return Object.assign({}, game, {
         homePoints: isHome ? 1 : 0,
-        awayPoints: isHome ? 0 : 1
+        awayPoints: isHome ? 0 : 1,
+        completed: true
     });
 }
 
@@ -140,6 +144,7 @@ function synthResult(base, teamId, teamIsHome, won) {
     const teamScored = won ? 1 : 0, oppScored = won ? 0 : 1;
     g.homePoints = teamIsHome ? teamScored : oppScored;
     g.awayPoints = teamIsHome ? oppScored : teamScored;
+    g.completed = true;
     return g;
 }
 

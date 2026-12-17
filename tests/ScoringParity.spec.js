@@ -58,7 +58,12 @@ function* cases() {
                                     homeTeam: 'MyTeam', awayTeam: 'Opp',
                                     homePoints: homeWins ? 31 : 17,
                                     awayPoints: homeWins ? 17 : 31,
-                                    homeConference: homeConf, awayConference: awayConf
+                                    homeConference: homeConf, awayConference: awayConf,
+                                    // Every case is a decided result. The
+                                    // oracle never knew about unfinished games;
+                                    // the engine's not-final gate is tested in
+                                    // ScoringDetectors.spec.js.
+                                    completed: true
                                 };
                                 const teamId = scoreTeam === 'home' ? 1 : 2;
                                 yield { game, teamId, ranks: tier.ranks };
