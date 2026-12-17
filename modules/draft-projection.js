@@ -7,6 +7,7 @@
 const { evaluate } = require('./scoring');
 const { isConferenceChampion } = require('./scoring-detectors');
 const { americanToProb } = require('./cfp-odds');
+const { FORMATS, teamCountForSeason, FIRST_TWENTY_FOUR_TEAM_SEASON } = require('./cfp-format');
 const { marginToWinProb, calibrateToExpectedWins, winTotalDistribution, pAtLeast } = require('./win-probability');
 
 // --- tunables ---
@@ -14,11 +15,22 @@ const HFA = 2.5;              // home-field advantage in SP+ points
 const FCS_SP_GAP = 30;        // assumed SP+ deficit of an FCS (non-DB) opponent
 const CONF_T = 9;             // conference-title softmax temperature
 const BOWL_WIN_PROB = 0.5;    // bowls ≈ coin flips (preseason)
-const CFP_FIELD = 12;         // playoff field size (make-prob normalization)
+// Notes for the synthesized playoff games, keyed by cfp-format round code. The
+// scoring detectors read these strings when there is no bracket on file.
 const ROUND_NOTES = {
-    FR: 'CFP First Round', QF: 'CFP Quarterfinal',
-    SF: 'CFP Semifinal', F: 'CFP National Championship'
+    first_round: 'CFP First Round', second_round: 'CFP Second Round',
+    quarterfinal: 'CFP Quarterfinal', semifinal: 'CFP Semifinal',
+    championship: 'CFP National Championship'
 };
+
+// The playoff the projection models for a season: 24 teams from 2027
+// (seeds 1-8 bye to the Second Round), else the 12-team field it has always
+// modelled. Deliberately 12, not 4, for 2023: draft grades for the backfilled
+// 2023-2025 drafts were built on the 12-team model, and a projection change must
+// not move a past season's grades.
+function projectionFormat(season) {
+    return teamCountForSeason(season) === 24 ? FORMATS[24] : FORMATS[12];
+}
 
 // --- season-value helpers (prior-season fallback, like draft-grades) ---
 function seasonVal(team, season, field) {
@@ -60,11 +72,13 @@ function buildRankingProxy(season, teamsById, apPoll) {
 }
 
 // --- pool context (built once) ------------------------------------------
-// De-vigs the CFP market across the whole pool (make-probs → Σ≈12, champ → Σ=1),
-// derives a top-4-seed probability, and precomputes SP+ ranks + conference
-// softmax denominators.
+// De-vigs the CFP market across the whole pool (make-probs → Σ≈field size,
+// champ → Σ=1), derives a bye probability (top 4 seeds in the 12-team field,
+// top 8 in the 24-team one), and precomputes SP+ ranks + conference softmax
+// denominators.
 function buildPoolContext(teamsById, season) {
     const ids = Object.keys(teamsById);
+    const fmt = projectionFormat(season);
 
     // De-vig make/champ by pool normalization.
     let sumMake = 0, sumChamp = 0;
@@ -76,7 +90,7 @@ function buildPoolContext(teamsById, season) {
         if (mo != null) { rawMake[id] = americanToProb(mo); sumMake += rawMake[id]; }
         if (co != null) { rawChamp[id] = americanToProb(co); sumChamp += rawChamp[id]; }
     });
-    const makeScale = sumMake > 0 ? CFP_FIELD / sumMake : 0;
+    const makeScale = sumMake > 0 ? fmt.teamCount / sumMake : 0;
     const champScale = sumChamp > 0 ? 1 / sumChamp : 0;
 
     const make = {}, champ = {}, seed = {};
@@ -84,13 +98,16 @@ function buildPoolContext(teamsById, season) {
         make[id] = rawMake[id] != null ? Math.min(0.99, rawMake[id] * makeScale) : null;
         champ[id] = rawChamp[id] != null ? rawChamp[id] * champScale : null;
     });
-    // Top-4 seed prob: contenders (by de-vigged champ prob) are likeliest byes;
-    // Σβ ≈ 4. Independents can't win a conference → never a top-4 seed.
+    // Bye prob: contenders (by de-vigged champ prob) are likeliest byes;
+    // Σβ ≈ the bye count. The 12-team model never gives an independent a bye
+    // (byes went to conference champions when it was written). The 24-team
+    // field seeds straight off the committee ranking, so from 2027 an
+    // independent (Notre Dame) can earn one.
     ids.forEach(id => {
         const t = teamsById[id];
         const indep = confFor(t, season) === 'FBS Independents';
-        if (make[id] == null || indep) { seed[id] = 0; return; }
-        seed[id] = Math.min(make[id], 4 * (champ[id] || 0));
+        if (make[id] == null || (indep && fmt.teamCount === 12)) { seed[id] = 0; return; }
+        seed[id] = Math.min(make[id], fmt.byeCount * (champ[id] || 0));
     });
 
     // SP+ national rank (1 = best) for the odds fallback.
@@ -109,15 +126,19 @@ function buildPoolContext(teamsById, season) {
         confDenom[conf] = (confDenom[conf] || 0) + Math.exp(sp / CONF_T);
     });
 
-    return { make, champ, seed, spRankById, confDenom, teamsById, season };
+    return { make, champ, seed, spRankById, confDenom, teamsById, season, fmt };
 }
 
-// Rough CFP make-prob when no market odds exist (e.g. historical seasons).
-function makeFallback(rank) {
+// Rough CFP make-prob when no market odds exist (e.g. historical seasons), by
+// SP+ rank. The bands follow the field: bye-seed range, the rest of the field,
+// then the next thirteen. For the 12-team field that is exactly the original
+// 4 / 12 / 25 cut-offs.
+function makeFallback(rank, fmt) {
+    const f = fmt || FORMATS[12];
     if (rank == null) return 0.02;
-    if (rank <= 4) return 0.85;
-    if (rank <= 12) return 0.5;
-    if (rank <= 25) return 0.15;
+    if (rank <= f.byeCount) return 0.85;
+    if (rank <= f.teamCount) return 0.5;
+    if (rank <= f.teamCount + 13) return 0.15;
     return 0.03;
 }
 
@@ -148,35 +169,50 @@ function synthResult(base, teamId, teamIsHome, won) {
     return g;
 }
 
-function evalPost(teamId, round, isTop4, won, rankings, cfg) {
-    const g = synthResult({ seasonType: 'postseason', notes: ROUND_NOTES[round], neutralSite: round === 'F' }, teamId, !!isTop4, won);
+// `isBye` puts the team at home, which is how the detectors' notes fallback
+// recognizes a bye seed's first game. The synthesized game carries a season
+// only for the 24-team field: the detectors read a missing season as the
+// 12-team format, which keeps every pre-2027 projection exactly as it was.
+function evalPost(teamId, round, isBye, won, rankings, cfg, fmt) {
+    const synthSeason = (fmt && fmt.teamCount === 24) ? FIRST_TWENTY_FOUR_TEAM_SEASON : 0;
+    const g = synthResult({ season: synthSeason, seasonType: 'postseason', notes: ROUND_NOTES[round], neutralSite: round === 'championship' }, teamId, !!isBye, won);
     return evaluate(cfg.model, teamId, g, rankings, cfg);
 }
 
-// Solve the single per-round win prob q from c = m·[β·q³ + (1−β)·q⁴].
-function solveQ(m, c, beta) {
+// Solve the single per-round win prob q from c = m·[β·q^(n−1) + (1−β)·q^n],
+// where n is the number of rounds a non-bye team must win: 4 in the 12-team
+// field (c = m·[β·q³ + (1−β)·q⁴]), 5 in the 24-team one.
+function solveQ(m, c, beta, nRounds) {
+    const n = nRounds || 4;
     if (m <= 0) return 0;
     const cc = Math.min(c, m * 0.999);
     if (cc <= 0) return 0.001;
     let lo = 0, hi = 1;
     for (let i = 0; i < 50; i++) {
         const q = (lo + hi) / 2;
-        const f = m * (beta * q * q * q + (1 - beta) * q * q * q * q);
+        const f = m * (beta * Math.pow(q, n - 1) + (1 - beta) * Math.pow(q, n));
         if (f < cc) lo = q; else hi = q;
     }
     return (lo + hi) / 2;
 }
 
 // Expected CFP points: probability-weighted walk of bracket outcomes. Non-bye
-// teams start in the First Round; bye teams start in the QF as a top-4 seed
-// (homeId=team) so Graham's bye bonus fires. Values come from the engine.
-function expectedCfpPoints(teamId, m, beta, q, rankings, cfg) {
-    const E = (round, isTop4) =>
-        q * evalPost(teamId, round, isTop4, true, rankings, cfg)
-        + (1 - q) * evalPost(teamId, round, isTop4, false, rankings, cfg);
+// teams start in the First Round; bye teams start in the round byes enter (QF
+// for 12 teams, Second Round for 24) as the home side, so Graham's bye bonus
+// fires. Values come from the engine.
+function expectedCfpPoints(teamId, m, beta, q, rankings, cfg, fmt) {
+    const f = fmt || FORMATS[12];
+    const E = (round, isBye) =>
+        q * evalPost(teamId, round, isBye, true, rankings, cfg, f)
+        + (1 - q) * evalPost(teamId, round, isBye, false, rankings, cfg, f);
     const wNon = m * (1 - beta), wBye = m * beta;
-    const nonBye = E('FR', false) + q * E('QF', false) + q * q * E('SF', false) + q * q * q * E('F', false);
-    const bye = E('QF', true) + q * E('SF', false) + q * q * E('F', false);
+    const rounds = f.rounds;
+    const entry = rounds.indexOf(f.byeEntryRound);
+    let nonBye = 0, bye = 0;
+    rounds.forEach((round, i) => {
+        nonBye += Math.pow(q, i) * E(round, false);
+        if (i >= entry) bye += Math.pow(q, i - entry) * E(round, i === entry);
+    });
     return wNon * nonBye + wBye * bye;
 }
 
@@ -249,12 +285,13 @@ function projectTeamPoints(team, teamGames, poolCtx, rankings, cfg, season, opts
     let m = poolCtx.make[String(teamId)];
     let c = poolCtx.champ[String(teamId)];
     let beta = poolCtx.seed[String(teamId)] || 0;
+    const fmt = poolCtx.fmt || FORMATS[12];
     if (m == null) {
         const r = poolCtx.spRankById[String(teamId)];
-        m = makeFallback(r); c = m * 0.05; beta = (r != null && r <= 4) ? m * 0.5 : 0;
+        m = makeFallback(r, fmt); c = m * 0.05; beta = (r != null && r <= fmt.byeCount) ? m * 0.5 : 0;
     }
     let cfp = 0;
-    if (m > 0) cfp = expectedCfpPoints(teamId, m, beta, solveQ(m, c, beta), rankings, cfg);
+    if (m > 0) cfp = expectedCfpPoints(teamId, m, beta, solveQ(m, c, beta, fmt.rounds.length), rankings, cfg, fmt);
 
     // 3. Conference title (softmax over conference SP+; independents = 0).
     let confChamp = 0;
@@ -307,6 +344,6 @@ function computeLeagueBands(sortedTotalsDesc, leagueSize, rounds) {
 module.exports = {
     buildRankingProxy, buildPoolContext, projectTeamPoints, computeLeagueBands,
     // helpers reused by draft-grades / tests:
-    seasonVal, spFor, winsFor, confFor, makeFallback, solveQ, expectedCfpPoints,
+    seasonVal, spFor, winsFor, confFor, makeFallback, solveQ, expectedCfpPoints, projectionFormat,
     HFA, FCS_SP_GAP
 };
