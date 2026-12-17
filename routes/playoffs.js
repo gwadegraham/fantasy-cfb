@@ -225,11 +225,12 @@ router.get('/cfp-schedule/:season', async (req, res) => {
         res.status(200).json({
             season,
             updatedAt: doc ? doc.updatedAt : null,
-            slots: cfpSchedule.SLOTS.map(s => {
+            // The 24-team field's quarterfinals pair Second Round winners (2027+).
+            slots: cfpSchedule.slotsFor(season).map(s => {
                 const e = bySlot.get(s.slot) || {};
                 const et = cfpSchedule.utcToEastern(e.startDate);
                 return {
-                    slot: s.slot, label: cfpSchedule.slotLabel(s.slot),
+                    slot: s.slot, label: cfpSchedule.slotLabel(s.slot, season),
                     bowlName: e.bowlName || '', date: et.date, time: et.time,
                     venue: e.venue || '', outlet: e.outlet || ''
                 };
@@ -912,7 +913,7 @@ router.get('/bracket/:season/:league', async (req, res) => {
         // winner moved up into its quarterfinal once that game is final.
         const scheduledBySlot = new Map(cfpSchedule.placeholderGames({
             schedule, participants: bracket.participants, games: gameDocs,
-            playoffIds: new Set(gameIds)
+            playoffIds: new Set(gameIds), season: seasonNum
         }).map(p => [p.slot, p]));
 
         const enrichedGames = (bracket.games || []).map(g => {

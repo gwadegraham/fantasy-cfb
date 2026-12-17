@@ -13,7 +13,9 @@ const mongoose = require('mongoose');
 // anything typed in by hand.
 const slotSchema = new mongoose.Schema({
     // QF1..QF4, SF1, SF2, CH — the same slot names fillBracketSlots gives its
-    // placeholders (routes/playoffs.js QF_DRAW), so the two join on it.
+    // placeholders (draw order from modules/cfp-draw.js), so the two join on
+    // it. The 24-team field (2027+) has the same names; its quarterfinals pair
+    // Second Round winners (modules/cfp-schedule.js SLOTS_24).
     slot: {
         type: String,
         required: true

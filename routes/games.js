@@ -667,7 +667,7 @@ router.get('/scoreboard/:league/:season/:week?', async (req, res) => {
         // slate (it sorted above every December bowl); the bracket page still
         // shows its bowl.
         const placeholders = isPost && !liveOnly ? placeholderGames({
-            schedule, participants: bracket && bracket.participants, games, playoffIds
+            schedule, participants: bracket && bracket.participants, games, playoffIds, season
         }).filter(p => p.startDate) : [];
         const owners = ownersByTeam(users, season);
         const points = pointsByTeamGame(users, season, isPost ? null : week);
