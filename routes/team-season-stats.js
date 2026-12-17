@@ -3,6 +3,35 @@ const { activeSeason } = require('../modules/active-season');
 const router = express.Router();
 const TeamSeasonStat = require('../models/teamSeasonStat');
 
+// CFBD's flat /stats/season rows, pivoted into one upsert per team:
+// { season, team, conference, games, stats: { statName: value } }. Shared with
+// the past-season import (modules/football-history-backfill.js).
+function seasonStatOps(rows) {
+    const teamMap = {};
+    for (const row of rows) {
+        const key = row.team;
+        if (!teamMap[key]) {
+            teamMap[key] = { season: row.season, team: row.team, conference: row.conference, stats: {} };
+        }
+        teamMap[key].stats[row.statName] = row.statValue;
+    }
+    return Object.values(teamMap).map(t => ({
+        updateOne: {
+            filter: { season: t.season, team: t.team },
+            update: {
+                $set: {
+                    season: t.season,
+                    team: t.team,
+                    conference: t.conference,
+                    games: t.stats.games || 0,
+                    stats: t.stats
+                }
+            },
+            upsert: true
+        }
+    }));
+}
+
 // Ingest season stats from CFBD API and store in Mongo.
 // Called by the weekly job via internalFetch.
 router.post('/ingest/:year', async (req, res) => {
@@ -28,31 +57,7 @@ router.post('/ingest/:year', async (req, res) => {
             return res.status(400).json({ message: 'CFBD response was not an array' });
         }
 
-        // Pivot flat rows into per-team objects: { season, team, conference, stats: { statName: value } }
-        const teamMap = {};
-        for (const row of rows) {
-            const key = row.team;
-            if (!teamMap[key]) {
-                teamMap[key] = { season: row.season, team: row.team, conference: row.conference, stats: {} };
-            }
-            teamMap[key].stats[row.statName] = row.statValue;
-        }
-
-        const ops = Object.values(teamMap).map(t => ({
-            updateOne: {
-                filter: { season: t.season, team: t.team },
-                update: {
-                    $set: {
-                        season: t.season,
-                        team: t.team,
-                        conference: t.conference,
-                        games: t.stats.games || 0,
-                        stats: t.stats
-                    }
-                },
-                upsert: true
-            }
-        }));
+        const ops = seasonStatOps(rows);
 
         const result = ops.length
             ? await TeamSeasonStat.bulkWrite(ops, { ordered: false })
@@ -93,3 +98,4 @@ router.get('/', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.seasonStatOps = seasonStatOps;

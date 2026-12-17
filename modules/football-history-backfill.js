@@ -21,8 +21,13 @@
 //   lines     betting lines (1 call), through the lines route's own upsert.
 //   fpi       ESPN's weekly FPI (free: ESPN, not CFBD), with each row's
 //             lastUpdated and whether that was before the week kicked off.
+//   teamStats the team page's Stats tab: CFBD season totals (1 call), through
+//             the weekly ingest's own pivot (routes/team-season-stats.js).
+//   leaders   the Stats tab's season leaders (1 call), through
+//             modules/player-season-leaders.js's pivot and pick.
+//   recruiting that year's recruiting-class ranks (1 call), for the Season card.
 //
-// So about 6 CFBD calls a season, ~55 for 2014-2025. Past seasons only: the
+// So about 9 CFBD calls a season, ~100 for 2014-2025. Past seasons only: the
 // active season belongs to the jobs, and writing it here would race them.
 
 const Game = require('../models/game');
@@ -31,6 +36,11 @@ const Ranking = require('../models/ranking');
 const Record = require('../models/record');
 const Betting = require('../models/bettingLine');
 const FpiSnapshot = require('../models/fpiSnapshot');
+const TeamSeasonStat = require('../models/teamSeasonStat');
+const PlayerSeasonLeader = require('../models/playerSeasonLeader');
+const Recruiting = require('../models/recruiting');
+const { seasonStatOps } = require('../routes/team-season-stats');
+const { pivotPlayers, pickLeaders } = require('./player-season-leaders');
 const seasons = require('./active-season');
 const { buildGameUpsertOp } = require('../routes/games');
 const { lineUpsertOp } = require('../routes/betting-lines');
@@ -47,7 +57,8 @@ const NOTES_FROM = 2023;
 // Below these, a stored part is partial and is fetched again. The smallest real
 // season is 2020's: 542 regular-season games. On an object so the tests can
 // lower them rather than write 500 games per case.
-const LIMITS = { games: 500, teams: 100, rankings: 10, records: 100, lines: 400, fpi: 1000 };
+const LIMITS = { games: 500, teams: 100, rankings: 10, records: 100, lines: 400, fpi: 1000,
+    teamStats: 100, leaders: 100, recruiting: 100 };
 // ESPN's regular season never runs past week 16; stop there whatever it says.
 const MAX_FPI_WEEK = 20;
 // How hard to retry an ESPN week. On an object so the tests can drop the wait.
@@ -339,7 +350,73 @@ async function backfillFpi(season, { force = false, dryRun = false } = {}) {
     return Object.assign(out, { status: 'written', written: writtenCount(res) });
 }
 
-const PARTS = [backfillTeams, backfillGames, backfillRankings, backfillRecords, backfillLines, backfillFpi];
+async function backfillTeamStats(season, { force = false, dryRun = false } = {}) {
+    const before = await TeamSeasonStat.countDocuments({ season });
+    if (!force && before >= LIMITS.teamStats) return stored('teamStats', season, before);
+
+    const { data, remainingCalls } = await cfbdGet(`/stats/season?year=${season}&classification=fbs`);
+    const elsewhere = wrongSeason(data, season, 'season');
+    if (elsewhere) throw new Error(`${season}: ${elsewhere} team-stat rows are from another season; nothing written.`);
+    const ops = seasonStatOps(data);
+    if (ops.length < LIMITS.teamStats) throw new Error(`${season}: CFBD returned stats for ${ops.length} teams, expected ${LIMITS.teamStats}+; nothing written.`);
+    const out = { part: 'teamStats', season, fetched: ops.length, calls: 1, remainingCalls, stored: before };
+    if (dryRun) return Object.assign(out, { status: 'dry-run', written: 0 });
+
+    const res = await bulk(TeamSeasonStat, ops, season, 'teamStats');
+    return Object.assign(out, { status: 'written', written: writtenCount(res) });
+}
+
+async function backfillLeaders(season, { force = false, dryRun = false } = {}) {
+    const before = await PlayerSeasonLeader.countDocuments({ season });
+    if (!force && before >= LIMITS.leaders) return stored('leaders', season, before);
+
+    const { data, remainingCalls } = await cfbdGet(`/stats/player/season?year=${season}`);
+    const elsewhere = wrongSeason(data, season, 'season');
+    if (elsewhere) throw new Error(`${season}: ${elsewhere} player-stat rows are from another season; nothing written.`);
+    const byTeam = pivotPlayers(data);
+    const teams = Object.keys(byTeam);
+    if (teams.length < LIMITS.leaders) throw new Error(`${season}: CFBD returned player stats for ${teams.length} teams, expected ${LIMITS.leaders}+; nothing written.`);
+    const out = { part: 'leaders', season, fetched: teams.length, calls: 1, remainingCalls, stored: before };
+    if (dryRun) return Object.assign(out, { status: 'dry-run', written: 0 });
+
+    // The document ingestSeasonLeaders writes.
+    const ops = teams.map(team => ({
+        updateOne: {
+            filter: { season, team },
+            update: { $set: { season, team, leaders: pickLeaders(byTeam[team]) } },
+            upsert: true
+        }
+    }));
+    const res = await bulk(PlayerSeasonLeader, ops, season, 'leaders');
+    return Object.assign(out, { status: 'written', written: writtenCount(res) });
+}
+
+async function backfillRecruiting(season, { force = false, dryRun = false } = {}) {
+    const before = await Recruiting.countDocuments({ year: season });
+    if (!force && before >= LIMITS.recruiting) return stored('recruiting', season, before);
+
+    const { data, remainingCalls } = await cfbdGet(`/recruiting/teams?year=${season}`);
+    const rows = data.filter(r => r && r.team && r.rank != null);
+    const elsewhere = wrongSeason(rows, season, 'year');
+    if (elsewhere) throw new Error(`${season}: ${elsewhere} recruiting rows are from another year; nothing written.`);
+    if (rows.length < LIMITS.recruiting) throw new Error(`${season}: CFBD returned ${rows.length} recruiting classes, expected ${LIMITS.recruiting}+; nothing written.`);
+    const out = { part: 'recruiting', season, fetched: rows.length, calls: 1, remainingCalls, stored: before };
+    if (dryRun) return Object.assign(out, { status: 'dry-run', written: 0 });
+
+    // routes/recruiting.js's shape, keyed on year and team as it checks.
+    const ops = rows.map(r => ({
+        updateOne: {
+            filter: { year: season, team: r.team },
+            update: { $set: { year: season, team: r.team, rank: r.rank, points: r.points == null ? null : String(r.points) } },
+            upsert: true
+        }
+    }));
+    const res = await bulk(Recruiting, ops, season, 'recruiting');
+    return Object.assign(out, { status: 'written', written: writtenCount(res) });
+}
+
+const PARTS = [backfillTeams, backfillGames, backfillRankings, backfillRecords, backfillLines, backfillFpi,
+    backfillTeamStats, backfillLeaders, backfillRecruiting];
 
 // Seasons oldest first; refuses anything before 2014 or from the active season on.
 async function backfill(list, opts = {}) {
@@ -364,5 +441,6 @@ function pastSeasons() {
 module.exports = {
     backfill, pastSeasons, labelConferenceTitles, fpiRow, espnWeek,
     backfillTeams, backfillGames, backfillRankings, backfillRecords, backfillLines, backfillFpi,
+    backfillTeamStats, backfillLeaders, backfillRecruiting,
     FIRST_SEASON, LIMITS, ESPN_RETRY
 };

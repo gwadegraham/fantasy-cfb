@@ -215,8 +215,44 @@ describe('every section the long scroll had is still on a tab', () => {
     });
 
     test('Stats says so when there is nothing yet', () => {
-        render(model({ playerLeaders: null, teamStats: null }), { hash: 'stats' });
+        const unplayed = model().schedule.map(g => Object.assign({}, g, { completed: false }));
+        render(model({ playerLeaders: null, teamStats: null, schedule: unplayed }), { hash: 'stats' });
         expect(txt('.ft-panel .sp-empty')).toContain('arrive once the season kicks off');
+    });
+
+    test('a stat CFBD does not carry for the season is left out, not shown as 0.0', () => {
+        const teamStats = { team: 'Duke', games: 12, stats: { totalYards: 4800, thirdDowns: 100, thirdDownConversions: 40 } };
+        render(model({ teamStats }), { hash: 'stats' });
+        expect(txt('.ft-panel')).not.toContain('Sacks / game');
+        render(model({ teamStats: { team: 'Duke', games: 12, stats: Object.assign({ sacks: 24 }, teamStats.stats) } }), { hash: 'stats' });
+        expect(txt('.ft-panel')).toContain('Sacks / game2.0');
+    });
+
+    test('an all-caps CFBD bowl note is set in title case; mixed case is left alone', () => {
+        expect(ftNote('ALLSTATE SUGAR BOWL - SEMIFINAL')).toBe('Allstate Sugar Bowl - Semifinal');
+        expect(ftNote('CFP NATIONAL CHAMPIONSHIP PRESENTED BY AT&T')).toBe('CFP National Championship Presented by AT&T');
+        expect(ftNote('SEC Championship')).toBe('SEC Championship');
+    });
+
+    test('a season the team was not FBS says so on Stats, with no 0–0 record', () => {
+        const d = model({ seasonObj: { season: 2015, notFbs: true }, schedule: [], record: null, year: 2015, teamStats: null, playerLeaders: null });
+        expect(ftStats(d)).toContain('was not an FBS team in 2015');
+        expect(ftHero(d)).not.toContain('Overall');
+    });
+
+    test('on a named season, links to other teams keep it', () => {
+        render(model({ pinned: true, year: 2016 }), { hash: 'schedule' });
+        const links = [...document.querySelectorAll('.ft-panel a.ft-team')].map(a => a.getAttribute('href'));
+        expect(links.length).toBeGreaterThan(0);
+        expect(links.every(h => /&season=2016$/.test(h))).toBe(true);
+        render(model(), { hash: 'schedule' });
+        expect(document.querySelector('.ft-panel a.ft-team').getAttribute('href')).not.toContain('season=');
+    });
+
+    // A past season has no kickoff to wait for.
+    test('Stats for a played season with nothing stored says it is not on file', () => {
+        render(model({ playerLeaders: null, teamStats: null, year: 2016 }), { hash: 'stats' });
+        expect(txt('.ft-panel .sp-empty')).toBe('No team stats or season leaders on file for 2016.');
     });
 
     test('a finished regular season shows wins against the projection', () => {
@@ -350,10 +386,10 @@ describe('loadTeamPage asks about the league being viewed', () => {
 });
 
 describe('the owner lookup (#526 QA)', () => {
-    const boot = async (fetchImpl, code = 'graham-league') => {
+    const boot = async (fetchImpl, code = 'graham-league', url = '/team?team=150') => {
         window.ccSeasonOf = require('../public/season-of.js');
         window.localStorage.clear();
-        window.history.replaceState(null, '', '/team?team=150');
+        window.history.replaceState(null, '', url);
         document.head.innerHTML = '<title>Team</title>';
         document.body.innerHTML = '<main class="sp-page ft" id="team-page"></main>';
         window.ccLeague = { sport: () => 'football', name: () => 'The Polar Depressed', title: (p) => p };
@@ -392,6 +428,19 @@ describe('the owner lookup (#526 QA)', () => {
         delete window.ccLeagueCode;
         expect(global.fetch.mock.calls.some(c => /\/users\/season\//.test(c[0]))).toBe(false);
         expect(txt('.sp-own')).toBe('');
+    });
+
+    // UAB had no team in 2015; the page must say so, not show 2026 under a
+    // 2015 URL.
+    test('a named season the team has no entry for stays that season', async () => {
+        const urls = [];
+        await boot(url => { urls.push(url); return answer([])(url); }, 'graham-league', '/team?team=150&season=2015');
+        window.history.replaceState(null, '', '/team?team=150');
+        expect(urls.some(u => /\/games\/season\/2015\//.test(u))).toBe(true);
+        expect(urls.some(u => /\/games\/season\/2026\//.test(u))).toBe(false);
+        expect(document.querySelector('.ft-hero').textContent).toContain('Not FBS in 2015');
+        expect(document.querySelector('.ft-season').value).toBe('2015');
+        expect(ftSchedule(ftPage.data)).toContain('Duke played no FBS games in 2015.');
     });
 
     test('a league season where no manager has the team is "Undrafted"', async () => {

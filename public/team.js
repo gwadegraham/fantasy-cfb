@@ -86,6 +86,10 @@ async function loadTeamPage() {
     var seasonObj = null;
     if (seasonParam) {
         seasonObj = teamData.seasons.find(s => String(s.season) === String(seasonParam));
+        // A season the team has no entry for (UAB had no team in 2015-16; an
+        // FCS opponent has none at all) is still that season, not a silent
+        // jump to the newest one: its games against FBS teams still show.
+        if (!seasonObj && /^\d{4}$/.test(seasonParam)) seasonObj = { season: Number(seasonParam), notFbs: true };
     }
     if (!seasonObj) seasonObj = latestPlayedSeason(teamData.seasons) || teamData.seasons.at(-1);
 
@@ -141,6 +145,9 @@ async function loadTeamPage() {
         // The league had no franchises this season (2014-2022 are stored for
         // the real results only), so nothing fantasy applies to it.
         preLeague: preLeague,
+        // Opened on a named season: links to other teams keep it, so a 2016
+        // schedule's opponent opens that opponent's 2016 page.
+        pinned: !!seasonParam,
         fantasyRank: val(8, null),
         playerLeaders: val(9, null),
         teamStats: val(10, null),
@@ -260,11 +267,16 @@ async function getTeamFantasyRank(teamId, seasonYear, leagueCode) {
 
 // Build the season <select> from the seasons present on the team doc.
 function renderSeasonSelector(seasons, currentSeason) {
-    if (!Array.isArray(seasons) || seasons.length < 2) return '';
-    var options = seasons
+    if (!Array.isArray(seasons)) return '';
+    // The season on screen is always an option, even one the team has no entry
+    // for (UAB 2015), or the picker would claim a different year.
+    var years = seasons
         .map(s => s.season)
+        .concat(currentSeason != null ? [Number(currentSeason)] : [])
         .filter((v, i, arr) => v != null && arr.indexOf(v) === i)
-        .sort((a, b) => b - a)
+        .sort((a, b) => b - a);
+    if (years.length < 2) return '';
+    var options = years
         .map(y => `<option value="${y}" ${String(y) === String(currentSeason) ? 'selected' : ''}>${y}</option>`)
         .join('');
     return `
@@ -699,7 +711,8 @@ function ftHero(d) {
 
     var chips = [];
     // A season not yet started says so, rather than reading 0–0 as a record.
-    if (!form.length) chips.push('<span class="sp-chip">' + ftEsc(s.season) + ' Preseason</span>');
+    if (s.notFbs) chips.push('<span class="sp-chip">Not FBS in ' + ftEsc(s.season) + '</span>');
+    else if (!form.length) chips.push('<span class="sp-chip">' + ftEsc(s.season) + ' Preseason</span>');
     if (s.spRank != null) {
         var spTip = s.spRating != null
             ? 'SP+ ' + (s.spRating > 0 ? '+' : '') + s.spRating + ' — projected points per game vs. an average team'
@@ -723,7 +736,8 @@ function ftHero(d) {
         + '<div class="ft-mascot">' + sub + '</div>'
         + (chips.length ? '<div class="ft-chips">' + chips.join('') + '</div>' : '') + '</div></div>'
         + '<div class="ft-rec">'
-        + '<div><div class="n">' + ftRec(rec && rec.total) + '</div><div class="l">Overall</div></div>'
+        // A season the team has no entry or record for shows no "0–0".
+        + (s.notFbs && !(rec && rec.total) ? '' : '<div><div class="n">' + ftRec(rec && rec.total) + '</div><div class="l">Overall</div></div>')
         + (conf && conf !== 'FBS Independents' ? '<div><div class="n">' + ftRec(rec && rec.conferenceGames) + '</div><div class="l">' + ftEsc(conf) + '</div></div>' : '')
         + (d.preLeague ? '' : '<div><div class="n" data-countup="' + score + '">' + score + '</div><div class="l">Season pts</div></div>')
         + renderSeasonSelector(t.seasons, s.season)
@@ -849,7 +863,7 @@ function ftGameRow(d, g, points) {
             + window.ccWeatherEmoji[g.weather.emoji] + '</span>');
     }
     if (g.neutralSite && g.venue) note.push(ftEsc(g.venue));
-    if (g.notes) note.push(ftEsc(g.notes));
+    if (g.notes) note.push(ftEsc(ftNote(g.notes)));
 
     var p = g.id != null ? points[String(g.id)] : null;
     var pts = p ? (p.pts > 0 ? '+' + p.pts : String(p.pts)) : '';
@@ -864,7 +878,7 @@ function ftGameRow(d, g, points) {
         + '<span class="opp"><span class="nm">'
         + '<span class="ft-v">' + o.mark + '</span>'
         + (rank ? '<span class="ft-rk">' + ftEsc(rank) + '</span> ' : '')
-        + '<a class="ft-team" href="/team?team=' + encodeURIComponent(o.id) + '">'
+        + '<a class="ft-team" href="' + ftTeamHref(d, o.id) + '">'
         + (logo ? '<img class="sp-ologo" src="' + ftEsc(logo) + '" alt="" loading="lazy" onerror="this.remove()">' : '')
         + ftEsc(o.name) + '</a></span>'
         + (note.length ? '<span class="note">' + note.join(' · ') + '</span>' : '') + '</span>'
@@ -885,7 +899,7 @@ function ftNextUp(d, now) {
     var note = [];
     if (g.outlet) note.push(ftIcon('broadcast') + ' ' + ftEsc(g.outlet));
     if (g.neutralSite && g.venue) note.push(ftEsc(g.venue));
-    if (g.notes) note.push(ftEsc(g.notes));
+    if (g.notes) note.push(ftEsc(ftNote(g.notes)));
     var card = '<a class="sp-card sp-next" href="' + (g.id != null ? '/game/' + encodeURIComponent(g.id) : '/team?team=' + encodeURIComponent(o.id)) + '">'
         + '<div class="sp-next-when">' + (started ? 'Under way' : ftEsc(formatDate(g.startTimeTbd, g.startDate))) + '</div>'
         + '<div class="sp-next-row"><span class="sp-next-opp"><span class="ft-v">' + o.mark + '</span>'
@@ -983,6 +997,24 @@ function ftWeekly(d) {
     return '<h2 class="sp-h">Weekly points</h2><div class="sp-card ft-weeks">' + bars + '</div>';
 }
 
+// CFBD wrote bowl notes in capitals before 2020 ("ALLSTATE SUGAR BOWL -
+// SEMIFINAL"); shouted text is set in title case. Short all-caps words
+// (CFP, AT&T, VRBO) stay as they are.
+function ftNote(n) {
+    n = String(n);
+    if (n !== n.toUpperCase() || !/[A-Z]{4}/.test(n)) return n;
+    return n.replace(/[A-Z][A-Z'.]*/g, function (w, at) {
+        if (/^(CFP|AT|T|VRBO|TCU|SMU|UCF|USA|II|III)$/.test(w)) return w;
+        if (at && /^(BY|OF|THE|AND|AT)$/.test(w)) return w.toLowerCase();
+        return w.charAt(0) + w.slice(1).toLowerCase();
+    });
+}
+
+// Another team's page, in the season being viewed when one was named.
+function ftTeamHref(d, id) {
+    return '/team?team=' + encodeURIComponent(id) + (d.pinned ? '&season=' + encodeURIComponent(d.year) : '');
+}
+
 function ftOrdinal(n) {
     var t = n % 100, s = n % 10;
     return n + (t >= 11 && t <= 13 ? 'th' : s === 1 ? 'st' : s === 2 ? 'nd' : s === 3 ? 'rd' : 'th');
@@ -991,7 +1023,7 @@ function ftStandingsRow(d, r, i) {
     var me = String(r.teamId) === String(d.team.id);
     var logo = ftLogoOf(d, r.teamId);
     return '<tr' + (me ? ' class="me"' : '') + '><td class="n">' + (i + 1) + '</td>'
-        + '<td class="s"><a href="/team?team=' + encodeURIComponent(r.teamId) + '">' + (logo ? '<img src="' + ftEsc(logo) + '" alt="">' : '') + ftEsc(r.team) + '</a></td>'
+        + '<td class="s"><a href="' + ftTeamHref(d, r.teamId) + '">' + (logo ? '<img src="' + ftEsc(logo) + '" alt="">' : '') + ftEsc(r.team) + '</a></td>'
         + '<td>' + ftRec(r.conferenceGames) + '</td><td>' + ftRec(r.total) + '</td></tr>';
 }
 var FT_TABLE_HEAD = '<table class="sp-st"><thead><tr><th></th><th>Team</th><th>Conf</th><th>Overall</th></tr></thead><tbody>';
@@ -1048,7 +1080,11 @@ function ftOverview(d) {
 // This page renders game times in the browser's zone (see localTzLabel), so
 // the schedule says which zone that is.
 function ftSchedule(d) {
-    if (!d.schedule.length) return '<div class="sp-card sp-empty">No games on the ' + ftEsc(d.year) + ' schedule yet.</div>';
+    if (!d.schedule.length) {
+        return '<div class="sp-card sp-empty">' + (d.seasonObj.notFbs
+            ? ftEsc(d.team.school) + ' played no FBS games in ' + ftEsc(d.year) + '.'
+            : 'No games on the ' + ftEsc(d.year) + ' schedule yet.') + '</div>';
+    }
     var tz = localTzLabel();
     var points = ftGamePoints(d);
     var anyPlayed = d.schedule.some(g => g.completed);
@@ -1083,9 +1119,11 @@ function ftTeamStats(d) {
         ['Points / game', scoring.games ? scoring.pointsFor / scoring.games : 0],
         ['Opp PPG', scoring.games ? scoring.pointsAgainst / scoring.games : 0],
         ['Turnovers / game', (s.turnovers || 0) / g],
-        ['Sacks / game', (s.sacks || 0) / g],
+        // CFBD carries no sacks before 2016: an absent stat is left out rather
+        // than shown as a real 0.0.
+        s.sacks != null ? ['Sacks / game', s.sacks / g] : null,
         ['3rd down %', s.thirdDowns > 0 ? (s.thirdDownConversions || 0) / s.thirdDowns * 100 : 0, true]
-    ];
+    ].filter(Boolean);
     return '<h2 class="sp-h">Team stats<small>' + g + (g === 1 ? ' game' : ' games') + '</small></h2><div class="sp-card ft-kvs">'
         + rows.map(function (r) {
             return '<div class="ft-kv"><span>' + r[0] + '</span><b>' + r[1].toFixed(1) + (r[2] ? '%' : '') + '</b></div>';
@@ -1132,7 +1170,13 @@ function ftLeaders(d) {
 
 function ftStats(d) {
     var h = ftTeamStats(d) + ftLeaders(d);
-    return h || '<div class="sp-card sp-empty">Team stats and season leaders arrive once the season kicks off.</div>';
+    if (h) return h;
+    // A season with games played has no "kicks off" to wait for.
+    var played = d.schedule.some(function (g) { return g.completed; });
+    if (d.seasonObj.notFbs) return '<div class="sp-card sp-empty">' + ftEsc(d.team.school) + ' was not an FBS team in ' + ftEsc(d.year) + '.</div>';
+    return '<div class="sp-card sp-empty">' + (played
+        ? 'No team stats or season leaders on file for ' + ftEsc(d.year) + '.'
+        : 'Team stats and season leaders arrive once the season kicks off.') + '</div>';
 }
 
 // The conference's short name for its tab: "Conference USA" or

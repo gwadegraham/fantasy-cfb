@@ -19,6 +19,9 @@ const Record = require('../models/record');
 const Betting = require('../models/bettingLine');
 const FpiSnapshot = require('../models/fpiSnapshot');
 const SportSeason = require('../models/sportSeason');
+const TeamSeasonStat = require('../models/teamSeasonStat');
+const PlayerSeasonLeader = require('../models/playerSeasonLeader');
+const Recruiting = require('../models/recruiting');
 const seasons = require('../modules/active-season');
 
 useMongo();
@@ -85,7 +88,7 @@ const RETRY = Object.assign({}, history.ESPN_RETRY);
 const realFetch = global.fetch;
 
 beforeEach(async () => {
-    Object.assign(history.LIMITS, { games: 3, teams: 2, rankings: 2, records: 2, lines: 2, fpi: 2 });
+    Object.assign(history.LIMITS, { games: 3, teams: 2, rankings: 2, records: 2, lines: 2, fpi: 2, teamStats: 2, leaders: 2, recruiting: 2 });
     history.ESPN_RETRY.wait = 0;
     await SportSeason.create({ sport: 'football', season: ACTIVE, status: 'in-season' });
     await seasons.prime();
@@ -139,10 +142,13 @@ describe('backfill: which seasons', () => {
             await Record.create([{ year: season, teamId: 1 }, { year: season, teamId: 2 }]);
             await Betting.create([{ id: season * 10, season }, { id: season * 10 + 1, season }]);
             await FpiSnapshot.create([{ season, week: 1, teamId: 1 }, { season, week: 1, teamId: 2 }]);
+            await TeamSeasonStat.create([{ season, team: 'A' }, { season, team: 'B' }]);
+            await PlayerSeasonLeader.create([{ season, team: 'A' }, { season, team: 'B' }]);
+            await Recruiting.create([{ year: season, team: 'A', rank: 1 }, { year: season, team: 'B', rank: 2 }]);
         }
         const out = await history.backfill([2016, 2015, 2016]);
         expect(out.map(r => r.season)).toEqual([2015, 2016]);
-        expect(out[0].parts.map(p => p.part)).toEqual(['teams', 'games', 'rankings', 'records', 'lines', 'fpi']);
+        expect(out[0].parts.map(p => p.part)).toEqual(['teams', 'games', 'rankings', 'records', 'lines', 'fpi', 'teamStats', 'leaders', 'recruiting']);
         expect(out[0].parts.every(p => p.status === 'stored' && p.calls === 0)).toBe(true);
         expect(spent).toEqual([]);
     });
@@ -522,5 +528,98 @@ describe('fpiRow', () => {
         const r = history.fpiRow(fpiItem(5, { predictives: [{ name: 'fpi', value: 'n/a' }, null], stats: undefined, lastUpdated: 'nope' }), S, 1);
         expect(r).toEqual({ season: S, week: 1, teamId: 5, lastUpdated: null });
         expect(history.fpiRow(fpiItem(5, { lastUpdated: undefined, predictives: undefined }), S, 1).lastUpdated).toBeNull();
+    });
+});
+
+// --- team stats, season leaders, recruiting -----------------------------------
+const statRows = (season, teams) => teams.flatMap(team => [
+    { season, team, conference: 'SEC', statName: 'games', statValue: 12 },
+    { season, team, conference: 'SEC', statName: 'totalYards', statValue: 5000 }
+]);
+const playerRows = (season, teams) => teams.map((team, i) => ({
+    season, team, playerId: String(i), player: `QB ${team}`, position: 'QB', category: 'passing', statType: 'YDS', stat: String(3000 + i)
+}));
+
+describe('backfillTeamStats', () => {
+    it('writes one row per team in the season ingest shape', async () => {
+        const spent = stubFetch({ '/stats/season?year=2016': statRows(S, ['Alabama', 'Utah']) });
+        const out = await history.backfillTeamStats(S);
+        expect(spent).toEqual(['https://api.collegefootballdata.com/stats/season?year=2016&classification=fbs']);
+        expect(out).toMatchObject({ part: 'teamStats', status: 'written', fetched: 2, written: 2, calls: 1 });
+        const bama = await TeamSeasonStat.findOne({ season: S, team: 'Alabama' }).lean();
+        expect(bama).toMatchObject({ games: 12, conference: 'SEC', stats: { totalYards: 5000 } });
+    });
+
+    it('skips when stored, writes nothing on a dry run, refuses a short or wrong-season answer', async () => {
+        stubFetch({ '/stats/season': statRows(S, ['Alabama', 'Utah']) });
+        expect(await history.backfillTeamStats(S, { dryRun: true })).toMatchObject({ status: 'dry-run', written: 0 });
+        expect(await TeamSeasonStat.countDocuments()).toBe(0);
+        await history.backfillTeamStats(S);
+        const again = stubFetch();
+        expect((await history.backfillTeamStats(S)).status).toBe('stored');
+        expect(again).toEqual([]);
+
+        stubFetch({ '/stats/season': statRows(S, ['Alabama']) });
+        await expect(history.backfillTeamStats(S, { force: true })).rejects.toThrow(/stats for 1 teams, expected 2\+/);
+        stubFetch({ '/stats/season': statRows(2017, ['Alabama', 'Utah']) });
+        await expect(history.backfillTeamStats(S, { force: true })).rejects.toThrow(/from another season/);
+    });
+});
+
+describe('backfillLeaders', () => {
+    it('writes each team\'s leaders, as the season ingest does', async () => {
+        const spent = stubFetch({ '/stats/player/season?year=2016': playerRows(S, ['Alabama', 'Utah']) });
+        const out = await history.backfillLeaders(S);
+        expect(spent).toEqual(['https://api.collegefootballdata.com/stats/player/season?year=2016']);
+        expect(out).toMatchObject({ part: 'leaders', status: 'written', fetched: 2, written: 2 });
+        const utah = await PlayerSeasonLeader.findOne({ season: S, team: 'Utah' }).lean();
+        expect(utah.leaders.passing[0]).toMatchObject({ name: 'QB Utah' });
+    });
+
+    it('skips when stored, writes nothing on a dry run, refuses a short or wrong-season answer', async () => {
+        stubFetch({ '/stats/player/season': playerRows(S, ['Alabama', 'Utah']) });
+        expect(await history.backfillLeaders(S, { dryRun: true })).toMatchObject({ status: 'dry-run', written: 0 });
+        expect(await PlayerSeasonLeader.countDocuments()).toBe(0);
+        await history.backfillLeaders(S);
+        const again = stubFetch();
+        expect((await history.backfillLeaders(S)).status).toBe('stored');
+        expect(again).toEqual([]);
+
+        stubFetch({ '/stats/player/season': playerRows(S, ['Alabama']) });
+        await expect(history.backfillLeaders(S, { force: true })).rejects.toThrow(/player stats for 1 teams, expected 2\+/);
+        stubFetch({ '/stats/player/season': playerRows(2015, ['Alabama', 'Utah']) });
+        await expect(history.backfillLeaders(S, { force: true })).rejects.toThrow(/from another season/);
+    });
+});
+
+describe('backfillRecruiting', () => {
+    const classes = (year) => [
+        { year, rank: 1, team: 'Alabama', points: 320.5 },
+        { year, rank: 37, team: 'Utah', points: null },
+        { year, rank: null, team: 'Nowhere' }
+    ];
+
+    it('writes ranked classes keyed on year and team, points as text', async () => {
+        const spent = stubFetch({ '/recruiting/teams?year=2016': classes(S) });
+        const out = await history.backfillRecruiting(S);
+        expect(spent).toEqual(['https://api.collegefootballdata.com/recruiting/teams?year=2016']);
+        expect(out).toMatchObject({ part: 'recruiting', status: 'written', fetched: 2, written: 2 });
+        const rows = await Recruiting.find({ year: S }).sort({ rank: 1 }).lean();
+        expect(rows.map(r => [r.team, r.rank, r.points])).toEqual([['Alabama', 1, '320.5'], ['Utah', 37, null]]);
+    });
+
+    it('skips when stored, writes nothing on a dry run, refuses a short or wrong-year answer', async () => {
+        stubFetch({ '/recruiting/teams': classes(S) });
+        expect(await history.backfillRecruiting(S, { dryRun: true })).toMatchObject({ status: 'dry-run', written: 0 });
+        expect(await Recruiting.countDocuments()).toBe(0);
+        await history.backfillRecruiting(S);
+        const again = stubFetch();
+        expect((await history.backfillRecruiting(S)).status).toBe('stored');
+        expect(again).toEqual([]);
+
+        stubFetch({ '/recruiting/teams': classes(S).slice(0, 1) });
+        await expect(history.backfillRecruiting(S, { force: true })).rejects.toThrow(/1 recruiting classes, expected 2\+/);
+        stubFetch({ '/recruiting/teams': classes(2017) });
+        await expect(history.backfillRecruiting(S, { force: true })).rejects.toThrow(/from another year/);
     });
 });

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 //
 // Store past football seasons (2014 on): teams' conferences, the full FBS
-// schedule and results, polls, records, betting lines and ESPN's weekly FPI.
+// schedule and results, polls, records, betting lines, ESPN's weekly FPI,
+// season team stats and leaders, and recruiting-class ranks.
 // See modules/football-history-backfill.js for what each part writes.
 //
 //   npm run football:history                    <- every season 2014 to last season
@@ -10,7 +11,7 @@
 //   npm run football:history -- --force         <- refetch parts already stored
 //   heroku run -a fantasy-cfb npm run football:history    <- the prod fill
 //
-// About 6 billable CFBD calls a season, and none for a part already stored in
+// About 9 billable CFBD calls a season, and none for a part already stored in
 // full (so a re-run is free). ESPN's FPI is free.
 
 if (process.env.NODE_ENV !== 'production') {
