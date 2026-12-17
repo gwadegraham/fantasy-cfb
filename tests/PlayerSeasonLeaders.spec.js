@@ -96,6 +96,23 @@ describe('player season leaders pivot + pick', () => {
         expect(leaders.kicking).toEqual([]);
     });
 
+    it('each leader keeps CFBD\'s player id as a string; a row without one has no key', () => {
+        const leaders = pickLeaders(pivotPlayers(memphisRows).Memphis);
+        expect(leaders.passing[0].playerId).toBe('1');
+        const noId = pickLeaders(pivotPlayers([
+            { player: 'Anon', position: 'QB', team: 'T', category: 'passing', statType: 'YDS', stat: '10' }
+        ]).T);
+        expect(noId.passing[0].name).toBe('Anon');
+        expect(noId.passing[0]).not.toHaveProperty('playerId');
+        // A team-total (negative) or junk id is dropped, as in the box score.
+        for (const bad of [-1007, '0', 'abc']) {
+            const out = pickLeaders(pivotPlayers([
+                { playerId: bad, player: 'Team', position: 'QB', team: 'T', category: 'passing', statType: 'YDS', stat: '10' }
+            ]).T);
+            expect(out.passing[0]).not.toHaveProperty('playerId');
+        }
+    });
+
     it('defines 7 leader categories', () => {
         expect(Object.keys(CATEGORY_DEFS)).toHaveLength(7);
     });

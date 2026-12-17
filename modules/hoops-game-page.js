@@ -169,6 +169,16 @@ async function build(gameId, { league = null, viewerId = null, now = Date.now() 
     // and the Gamecast route stands ESPN in for it the same way.)
     const espn = liveEspn
         || (final && recent && game.sourceId && (!boxed || !shots || !logged) ? await espnFor() : null);
+    // ESPN's live box knows only ESPN's ids: add ours from the roster, so its
+    // lines link to the same player as a stored box would. A new box object
+    // with new sides — espn.box is espn-summary's cached copy.
+    let liveBox = espn && espn.box ? espn.box : null;
+    if (!boxed && liveBox) {
+        const sides = await Promise.all(['home', 'away'].map(async k => (liveBox[k] && Array.isArray(liveBox[k].players)
+            ? Object.assign({}, liveBox[k], { players: await roster.withAthleteIds(yr, liveBox[k].players) })
+            : liveBox[k])));
+        liveBox = Object.assign({}, liveBox, { home: sides[0], away: sides[1] });
+    }
     // Jersey numbers on the box, from the once-a-season roster import (the
     // key players get theirs through the team page's stats below).
     if (boxed) {
@@ -302,7 +312,7 @@ async function build(gameId, { league = null, viewerId = null, now = Date.now() 
         away: side(awayId, homeId, awayRec, awayOwner, game.awayPoints),
         quadrantValues: values,
         rescheduled: replaced ? { id: replaced.id, startDate: replaced.startDate, startTimeTbd: !!replaced.startTimeTbd } : null,
-        box: boxed || (espn && espn.box) || null,
+        box: boxed || liveBox || null,
         // Whether the Gamecast tab has a log to read (GET /:id/plays), and,
         // live, each side's team fouls and bonus for the scoreboard.
         gamecast: !!(espn && espn.plays) || !!logged,
