@@ -125,12 +125,53 @@ describe('applyScoreboard', () => {
     test('a row whose teams disagree with the stored game is never written', async () => {
         await HoopsGame.create(game(10));
         const out = await scoreboard.applyScoreboard([row(10, 'final', 75, 60, { homeTeam: { id: 99, points: 75 }, awayTeam: { id: 98, points: 60 } })]);
-        expect(out).toMatchObject({ matched: 0, mismatched: 1, updated: 0, newlyFinal: [] });
+        expect(out).toMatchObject({ matched: 0, mismatched: 1, swapped: 0, updated: 0, newlyFinal: [] });
+        expect((await HoopsGame.findOne({ id: 10 }).lean()).status).toBe('scheduled');
+    });
+
+    // The scoreboard only ever lists the days around now, so a skipped row
+    // can't be fetched again later: the mismatch has to say what disagreed.
+    test('a mismatch names the game and both team pairs', async () => {
+        await HoopsGame.create(game(10));
+        const out = await scoreboard.applyScoreboard([row(10, 'in_progress', 40, 41, {
+            homeTeam: { id: 99, location: 'Kansas', points: 40 }, awayTeam: { id: 2, location: 'Texas', points: 41 }
+        })]);
+        expect(out.mismatches).toEqual([{ id: 10, scoreboard: 'Texas (2) @ Kansas (99)', stored: 'Texas (2) @ Duke (1)' }]);
+        // A row with no team ids at all still produces a readable label.
+        const bare = await scoreboard.applyScoreboard([row(10, 'in_progress', 40, 41, { homeTeam: null, awayTeam: null })]);
+        expect(bare.mismatches[0].scoreboard).toBe('? (?) @ ? (?)');
+    });
+
+    // Same two teams on the same id, home and away the other way round: the
+    // same game. Each side's points go to its own team, not to whichever
+    // side the scoreboard listed them on.
+    test('a row with home and away swapped is this game, written the stored way round', async () => {
+        await HoopsGame.create(game(10));                                   // Texas (2) @ Duke (1)
+        const out = await scoreboard.applyScoreboard([row(10, 'final', 60, 75, {
+            homeTeam: { id: 2, points: 60, lineScores: [28, 32] },          // Texas listed at home
+            awayTeam: { id: 1, points: 75, lineScores: [30, 45] }
+        })]);
+        expect(out).toMatchObject({ matched: 1, mismatched: 0, mismatches: [], swapped: 1, updated: 1, fromEspn: 0 });
+        expect(out.newlyFinal).toEqual([{ id: 10, week: 3, season: SEASON, seasonType: 'regular' }]);
+        expect(await HoopsGame.findOne({ id: 10 }).lean()).toMatchObject({
+            status: 'final', homePoints: 75, awayPoints: 60, homePeriodPoints: [30, 45], awayPeriodPoints: [28, 32],
+            homeWinner: true, awayWinner: false
+        });
+    });
+
+    // Number(null) is 0, so two missing ids would "agree". A swap needs all
+    // four ids present: one known team is not enough to say which side is which.
+    test('a missing team id never makes a swap', async () => {
+        await HoopsGame.create(game(10, { awayTeamId: null }));             // stored: ? @ Duke (1)
+        const out = await scoreboard.applyScoreboard([row(10, 'final', 60, 75, {
+            homeTeam: { id: null, points: 60 }, awayTeam: { id: 1, points: 75 }
+        })]);
+        expect(out).toMatchObject({ swapped: 0, mismatched: 1, updated: 0 });
         expect((await HoopsGame.findOne({ id: 10 }).lean()).status).toBe('scheduled');
     });
 
     test('nothing to apply', async () => {
-        expect(await scoreboard.applyScoreboard([])).toEqual({ rows: 0, matched: 0, mismatched: 0, updated: 0, fromEspn: 0, newlyFinal: [], events: {} });
+        expect(await scoreboard.applyScoreboard([])).toEqual({ rows: 0, matched: 0, mismatched: 0, mismatches: [], swapped: 0, updated: 0, fromEspn: 0, newlyFinal: [], events: {} });
         expect(await scoreboard.applyScoreboard(null)).toMatchObject({ rows: 0 });
     });
 });
@@ -289,8 +330,49 @@ describe('the live poller', () => {
         await HoopsGame.create([game(10), game(11)]);
         stubBoard([row(10, 'in_progress', 40, 41), row(11, 'in_progress', 30, 20, { homeTeam: { id: 77, points: 30 } })]);
         const out = await livePoll.run({ now: DURING });
-        expect(out.failed).toBe('1 scoreboard game(s) matched an id but not its teams');
+        expect(out.failed).toBe('1 scoreboard game(s) matched an id but not its teams: 11');
         expect(logged[0].status).toBe('error');
+        expect(logged[0].msg).toContain('1 team mismatch(es) skipped (game 11: scoreboard ? (2) @ ? (77), stored Texas (2) @ Duke (1))');
+    });
+
+    test('past three mismatched games, the message counts the rest', async () => {
+        await HoopsGame.create([10, 11, 12, 13, 14].map(id => game(id)));
+        const odd = (id) => row(id, 'in_progress', 30, 20, { homeTeam: { id: 77, points: 30 } });
+        const fine = row(14, 'in_progress', 40, 41);                       // so it isn't "none matched"
+        stubBoard([fine, ...[13, 10, 11, 12].map(odd)]);
+        const out = await livePoll.run({ now: DURING });
+        expect(out.failed).toBe('4 scoreboard game(s) matched an id but not its teams: 10, 11, 12, 13');
+        expect(logged[0].msg).toContain('game 11: scoreboard ? (2) @ ? (77), stored Texas (2) @ Duke (1); +1 more)');
+        expect(logged[0].msg).not.toContain('game 12');
+    });
+
+    // The error key holds the games' ids: the same count on a different game
+    // is a new error, recorded at once; the same games in another row order
+    // are the same error, held for 15 minutes.
+    test('a different mismatched game is a new error; a reordered scoreboard is not', async () => {
+        await HoopsGame.create([10, 11, 12, 14].map(id => game(id)));
+        const odd = (id) => row(id, 'in_progress', 30, 20, { homeTeam: { id: 77, points: 30 } });
+        const fine = row(14, 'in_progress', 40, 41);
+        const at = (s) => new Date(DURING.getTime() + s * 1000);
+        stubBoard([fine, odd(10)]);
+        await livePoll.run({ now: at(0) });
+        stubBoard([fine, odd(11)]);
+        await livePoll.run({ now: at(10) });
+        expect(logged.map(l => l.msg)).toEqual([expect.stringContaining('game 10:'), expect.stringContaining('game 11:')]);
+        stubBoard([fine, odd(11), odd(12)]);
+        await livePoll.run({ now: at(20) });
+        stubBoard([fine, odd(12), odd(11)]);
+        await livePoll.run({ now: at(30) });
+        expect(logged).toHaveLength(3);
+    });
+
+    test('a swapped row is no error, and the run says it was swapped', async () => {
+        await HoopsGame.create(game(10));
+        stubBoard([row(10, 'final', 60, 75, { homeTeam: { id: 2, points: 60 }, awayTeam: { id: 1, points: 75 } })]);
+        const out = await livePoll.run({ now: DURING });
+        expect(out.failed).toBeNull();
+        expect(out.summary).toBe('1 of 1 scoreboard games matched, 1 updated, 1 final, 1 pending, 1 with home/away swapped');
+        expect(logged).toEqual([{ status: 'success', msg: out.summary }]);
     });
 
     test('the same error is recorded once per 15 minutes, not every tick', async () => {
@@ -605,6 +687,30 @@ describe('ESPN laid over the CBBD scoreboard', () => {
         const espnFlipped = espnEvent(75, 37, { home: { points: 75, lineScores: [54, 21], espnTeam: '251' }, away: { points: 37, lineScores: [27, 10], espnTeam: '150' } });
         await scoreboard.applyScoreboard([row(17, 'in_progress', 30, 60)], { espn: espnMap({ 401900017: espnFlipped }) });
         expect(await HoopsGame.findOne({ id: 17 }).lean()).toMatchObject({ homePoints: 37, awayPoints: 75 });
+    });
+
+    // A swapped row is flipped BEFORE ESPN is laid over it, and ESPN's points
+    // land by team: Texas listed at home by CBBD, at home by ESPN too, still
+    // our away side.
+    test('a swapped row takes ESPN\'s running score by team when both ESPN ids are known', async () => {
+        await HoopsTeam.create([{ id: 1, season: SEASON, school: 'Duke', sourceId: '150' }, { id: 2, season: SEASON, school: 'Texas', sourceId: '251' }]);
+        await HoopsGame.create(game(18, { sourceId: '401900018', status: 'in_progress', homePoints: 40, awayPoints: 30, period: 2, clock: '8:43' }));
+        const cbbdSwapped = row(18, 'in_progress', 30, 40, { homeTeam: { id: 2, points: 30 }, awayTeam: { id: 1, points: 40 } });
+        const espnTexasHome = espnEvent(33, 44, { home: { points: 33, espnTeam: '251' }, away: { points: 44, espnTeam: '150' } });
+        const out = await scoreboard.applyScoreboard([cbbdSwapped], { espn: espnMap({ 401900018: espnTexasHome }) });
+        expect(out).toMatchObject({ swapped: 1, fromEspn: 1 });
+        expect(await HoopsGame.findOne({ id: 18 }).lean()).toMatchObject({ homePoints: 44, awayPoints: 33, clock: '6:10' });
+    });
+
+    // Without both ESPN ids the overlay would side ESPN by ESPN's own home
+    // and away, the very thing the feeds disagree on for a swapped game.
+    test('a swapped row skips ESPN when a team\'s ESPN id is unknown', async () => {
+        await HoopsGame.create(game(19, { sourceId: '401900019', status: 'in_progress', homePoints: 40, awayPoints: 30, period: 2, clock: '8:43' }));
+        const cbbdSwapped = row(19, 'in_progress', 32, 42, { clock: '7:00', homeTeam: { id: 2, points: 32 }, awayTeam: { id: 1, points: 42 } });
+        const espnTexasHome = espnEvent(35, 46, { home: { points: 35 }, away: { points: 46 } });
+        const out = await scoreboard.applyScoreboard([cbbdSwapped], { espn: espnMap({ 401900019: espnTexasHome }) });
+        expect(out).toMatchObject({ swapped: 1, fromEspn: 0, updated: 1 });
+        expect(await HoopsGame.findOne({ id: 19 }).lean()).toMatchObject({ homePoints: 42, awayPoints: 32, clock: '7:00' });
     });
 
     test('a game with no sourceId, or one ESPN does not list, is CBBD\'s alone', async () => {
