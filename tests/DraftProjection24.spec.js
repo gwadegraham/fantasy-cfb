@@ -5,7 +5,7 @@
 // rules say a champion banks (Graham 34, Claunts 27 — see Cfp24Team.spec.js).
 
 const {
-    solveQ, expectedCfpPoints, buildPoolContext, makeFallback, projectionFormat
+    solveQ, expectedCfpPoints, buildPoolContext, makeFallback, projectionFormat, projectTeamPoints
 } = require('../modules/draft-projection');
 const { resolveConfig } = require('../modules/scoring-defaults');
 const { FORMATS } = require('../modules/cfp-format');
@@ -91,5 +91,35 @@ describe('the pool', () => {
         expect(makeFallback(20)).toBe(0.15);
         expect(makeFallback(6, F24)).toBe(0.85);
         expect(makeFallback(6)).toBe(0.5);
+    });
+});
+
+describe('a full team projection', () => {
+    // The walk above is only right if projectTeamPoints hands it the season's
+    // format. Same odds, same team: 2027 must run the 24-team walk.
+    function pool(season) {
+        const teams = {};
+        for (let i = 1; i <= 40; i++) {
+            teams[i] = { id: i, school: 'T' + i, seasons: [{ season, conference: 'SEC',
+                expectedWins: 8, cfpMakeOdds: i <= 4 ? -400 : 150 + i * 20, cfpChampOdds: 400 + i * 200 }] };
+        }
+        return teams;
+    }
+    const cfpOf = (season, fmt) => {
+        const teams = pool(season), ctx = buildPoolContext(teams, season);
+        const got = projectTeamPoints(teams[1], [], ctx, {}, GRAHAM, season).cfp;
+        const m = ctx.make[1], c = ctx.champ[1], b = ctx.seed[1];
+        const want = expectedCfpPoints(1, m, b, solveQ(m, c, b, fmt.rounds.length), {}, GRAHAM, fmt);
+        return { got, want };
+    };
+
+    test('2027 projects the 24-team walk', () => {
+        const { got, want } = cfpOf(2027, F24);
+        expect(got).toBeCloseTo(want, 6);
+    });
+
+    test('2026 still projects the 12-team walk', () => {
+        const { got, want } = cfpOf(2026, F12);
+        expect(got).toBeCloseTo(want, 6);
     });
 });
