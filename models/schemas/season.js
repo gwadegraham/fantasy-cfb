@@ -270,7 +270,7 @@ const seasonSchema = new mongoose.Schema({
     // week (teamId doubled in scoring for opted-in leagues). Empty otherwise.
     // `auto: true` marks a basketball DEFAULT frozen at the lock reminder or
     // the lock (modules/hoops-captain.js freezeAutoCaptain) — scored like a
-    // pick, shown as a default. Football never writes it.
+    // pick, shown as a default. Football writes it from 2027 (modules/captain-ev.js).
     captains: {
         type: [{ week: Number, teamId: Number, auto: Boolean }],
         default: undefined
