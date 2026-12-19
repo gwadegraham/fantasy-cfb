@@ -35,7 +35,8 @@ function makeJob({ jobName, label, withBetting }) {
             // two nights of scoring were skipped in Sep 2026; degrading without
             // saying so would just trade a loud failure for a silent one.
             if (r.ingestFailed) {
-                const degraded = `Scored on stored games only — ${r.ingestFailed} ingest failed · ${summary}`;
+                const why = r.ingestError ? ` (${String(r.ingestError).slice(0, 300)})` : '';
+                const degraded = `Scored on stored games only — ${r.ingestFailed} ingest failed${why} · ${summary}`;
                 await finishRun(id, 'success', degraded, { week: r.week, seasonType: r.seasonType });
                 await sendJobEmail({
                     label: label,
@@ -45,11 +46,12 @@ function makeJob({ jobName, label, withBetting }) {
                         ['Season', `${r.seasonType} ${activeSeason('football')}`],
                         ['Week', String(r.week)],
                         ['Scored', 'yes — on games already stored'],
+                        ['Ingest error', r.ingestError ? String(r.ingestError) : 'not reported'],
                         ['Duration', `${secs}s`]
                     ],
                     error: `Game ingest failed for ${r.ingestFailed}. Scoring ran against the games already in the database, `
                         + `so standings are current as of the last successful ingest — but any result that landed since is missing. `
-                        + `See the mass-create log line for the status it answered.`
+                        + `The Ingest error row is what the mass-create call answered.`
                 });
                 return r;
             }

@@ -86,6 +86,42 @@ describe('runFullUpdate scoring order', () => {
     it('reports a clean run with no ingestFailed flag', async () => {
         const r = await runFullUpdate({ withBetting: false });
         expect(r.ingestFailed).toBeNull();
+        expect(r.ingestError).toBeNull();
+    });
+
+    // Dec 2026: seven nightly ingests failed and the only record of WHY was a
+    // dyno log line Heroku had already rotated out by morning. The reason now
+    // rides on the result so the job can put it in its JobRun row.
+    it('carries the ingest failure reason on a regular-week run', async () => {
+        retrieveGames.massRetrieveGames.mockResolvedValueOnce({ failed: 'CFBD 429: rate limited (HTTP 400)' });
+
+        const r = await runFullUpdate({ withBetting: false });
+
+        expect(scoringModule._calls).toEqual(['updateScores', 'applyH2HBonuses', 'updateCumulativeScores']);
+        expect(r.ingestFailed).toBe('regular week 7');
+        expect(r.ingestError).toBe('CFBD 429: rate limited (HTTP 400)');
+    });
+
+    it('carries the ingest failure reason on a postseason run, and still scores week 1', async () => {
+        retrieveGames.massRetrieveGames.mockResolvedValueOnce({ failed: 'HTTP 503 — non-JSON response body' });
+        require('../modules/cfbd-calendar').getCalendar.mockResolvedValueOnce([
+            { week: 1, seasonType: 'postseason', firstGameStart: '2000-01-01', lastGameStart: '2100-01-01' }
+        ]);
+
+        const r = await runFullUpdate({ withBetting: false });
+
+        expect(scoringModule.updateScores.mock.calls).toEqual([['postseason', 1]]);
+        expect(r.ingestFailed).toBe('postseason');
+        expect(r.ingestError).toBe('HTTP 503 — non-JSON response body');
+        expect(r.gamesNew).toBe(0);
+        expect(r.gamesUpdated).toBe(0);
+    });
+
+    it('still flags a failure when massRetrieveGames answers undefined', async () => {
+        retrieveGames.massRetrieveGames.mockResolvedValueOnce(undefined);
+        const r = await runFullUpdate({ withBetting: false });
+        expect(r.ingestFailed).toBe('regular week 7');
+        expect(r.ingestError).toBe('no reason given');
     });
 
     it('also scores the postseason when its ingest fails', async () => {
@@ -214,6 +250,38 @@ describe('runFullUpdate scoring order', () => {
         expect(scoringModule.updateScores.mock.calls).toEqual([['regular', 15], ['postseason', 1]]);
         const calls = scoringModule._calls;
         expect(calls.lastIndexOf('updateScores')).toBeLessThan(calls.indexOf('applyH2HBonuses'));
+    });
+
+    // The trailing pull exists to land a late regular-season result. When it
+    // failed it used to be logged only, so a run that lost week 15 again still
+    // read as a clean postseason update.
+    it('flags a failed trailing-week ingest even when the postseason pull succeeds', async () => {
+        internalFetch.mockImplementation(async (url) => /pending-regular/.test(url)
+            ? { status: 200, json: async () => ({ season: '2026', week: 15 }) }
+            : { status: 200, json: async () => ({}) });
+        require('../modules/cfbd-calendar').getCalendar.mockResolvedValueOnce(POSTSEASON_CALENDAR);
+        retrieveGames.massRetrieveGames.mockResolvedValueOnce({ failed: 'CFBD 429: rate limited (HTTP 400)' });
+
+        const r = await runFullUpdate({ withBetting: false });
+
+        expect(scoringModule.updateScores.mock.calls).toEqual([['regular', 15], ['postseason', 1]]);
+        expect(r.ingestFailed).toBe('regular week 15');
+        expect(r.ingestError).toBe('CFBD 429: rate limited (HTTP 400)');
+    });
+
+    it('names both slates when the trailing week and the postseason both fail', async () => {
+        internalFetch.mockImplementation(async (url) => /pending-regular/.test(url)
+            ? { status: 200, json: async () => ({ season: '2026', week: 15 }) }
+            : { status: 200, json: async () => ({}) });
+        require('../modules/cfbd-calendar').getCalendar.mockResolvedValueOnce(POSTSEASON_CALENDAR);
+        retrieveGames.massRetrieveGames
+            .mockResolvedValueOnce({ failed: 'request error: ECONNRESET' })
+            .mockResolvedValueOnce({ failed: 'HTTP 503 — non-JSON response body' });
+
+        const r = await runFullUpdate({ withBetting: false });
+
+        expect(r.ingestFailed).toBe('regular week 15 + postseason');
+        expect(r.ingestError).toBe('request error: ECONNRESET; HTTP 503 — non-JSON response body');
     });
 
     it('leaves the postseason run alone when no regular week is outstanding', async () => {

@@ -43,6 +43,7 @@ function fetchOk(body, headers = {}) {
     return Promise.resolve({
         ok: true, status: 200,
         json: () => Promise.resolve(body),
+        text: () => Promise.resolve(JSON.stringify(body)),
         headers: { get: (h) => headers[h] }
     });
 }
@@ -486,11 +487,28 @@ describe('POST /games/week/mass-create', () => {
         global.fetch = jest.fn(() => Promise.resolve({
             ok: false, status: 429,
             json: () => Promise.resolve({ message: 'rate limited' }),
+            text: () => Promise.resolve(JSON.stringify({ message: 'rate limited' })),
             headers: { get: () => null }
         }));
         const res = await request(app).post('/games/week/mass-create').send({ week: 1, seasonType: 'regular' });
         expect(res.status).toBe(400);
-        expect(res.body.message).toMatch(/rate limited/);
+        // CFBD's status rides along: the scoring job copies this message into
+        // its JobRun row, and "rate limited" alone doesn't say it was a 429.
+        expect(res.body.message).toBe('CFBD 429: rate limited');
+    });
+
+    // A gateway in front of CFBD can answer an HTML page. That used to throw out
+    // of response.json() into the "Could not reach CFBD" branch, which dropped
+    // the status — the one fact that says what went wrong.
+    test('reports a non-JSON CFBD body with its status, not as unreachable', async () => {
+        global.fetch = jest.fn(() => Promise.resolve({
+            ok: false, status: 503,
+            text: () => Promise.resolve('<html><body>Service Unavailable</body></html>'),
+            headers: { get: () => null }
+        }));
+        const res = await request(app).post('/games/week/mass-create').send({ week: 1, seasonType: 'regular' });
+        expect(res.status).toBe(502);
+        expect(res.body.message).toMatch(/^CFBD 503, non-JSON body: <html><body>Service Unavailable/);
     });
 
     test('updates an existing game in place and reports it as existing', async () => {

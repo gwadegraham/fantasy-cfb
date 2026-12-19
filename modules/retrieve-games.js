@@ -39,7 +39,12 @@ function massCreateInputError(week, seasonType) {
 // returning a non-OK status and a JSON object rather than a games array.
 function gamesResponseError(responseOk, status, gameData) {
     if (!responseOk || !Array.isArray(gameData)) {
-        return (gameData && gameData.message) ? gameData.message : `CFBD request failed (${status})`;
+        // CFBD's status goes in alongside its message: a 429 and a 500 call for
+        // different fixes, and the message alone ("Too many requests") doesn't
+        // always say which it was.
+        return (gameData && gameData.message)
+            ? `CFBD ${status}: ${gameData.message}`
+            : `CFBD request failed (${status})`;
     }
     return null;
 }
@@ -106,14 +111,25 @@ module.exports = {
         const payload = { seasonType };
         if (week != null && week !== '') payload.week = String(week);
 
-        const response = await internalFetch(`${process.env.URL}/games/week/mass-create`, {
-            method: 'POST',
-            headers: {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
+        // On failure this answers { failed: <reason> } rather than undefined, so
+        // the job report can say WHY the slate didn't ingest. Until Dec 2026 the
+        // reason only reached the dyno log, which Heroku keeps for ~1500 lines —
+        // gone by morning — so seven failed nightly ingests went undiagnosed.
+        let response;
+        try {
+            response = await internalFetch(`${process.env.URL}/games/week/mass-create`, {
+                method: 'POST',
+                headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            });
+        } catch (err) {
+            const reason = `request error: ${err && err.message ? err.message : String(err)}`;
+            console.log("Failed to save new games:", reason);
+            return { failed: reason };
+        }
 
         // Never JSON.parse a body we haven't confirmed is ours. What sits in
         // front of this API is not always this API: Heroku answers an H12 (30s
@@ -123,12 +139,14 @@ module.exports = {
         // batched now so it finishes well inside the ceiling, but the caller
         // should degrade rather than explode if it ever creeps back.
         if (response.status != 201) {
-            console.log("Failed to save new games:", await failureMessage(response));
-            return undefined;
+            const reason = await failureMessage(response);
+            console.log("Failed to save new games:", reason);
+            return { failed: reason };
         }
 
         const dataToReturn = await response.json().catch(() => undefined);
-        if (dataToReturn) console.log("New Games Successfully Saved");
+        if (!dataToReturn) return { failed: 'HTTP 201 — unreadable response body' };
+        console.log("New Games Successfully Saved");
         return dataToReturn;
     },
 

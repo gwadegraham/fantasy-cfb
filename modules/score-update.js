@@ -241,6 +241,14 @@ function runFullUpdate(opts) {
     return inFlight;
 }
 
+// The reason a massRetrieveGames result is a failure, or null when it isn't.
+// undefined is still treated as a failure with no reason, so a caller or mock
+// on the old contract can't make a failed ingest read as a clean one.
+function ingestFailure(result) {
+    if (!result) return 'no reason given';
+    return result.failed || null;
+}
+
 // The shared "update everything for the current week" pipeline that the daily /
 // Saturday / Sunday jobs all run. Determines the current week from the CFBD
 // calendar, ensures rankings exist, pulls games, then updates scores, cumulative
@@ -329,6 +337,9 @@ async function doFullUpdate({ withBetting = false } = {}) {
     // stored; this is what makes the degraded run visible in the job report
     // instead of looking like a clean one.
     var ingestFailed = null;
+    // ...and why, as massRetrieveGames reported it (CFBD's status and message,
+    // or the HTTP status of our own route). Goes into the JobRun message.
+    var ingestError = null;
 
     // Before any scoring, and NOT gated on isPostseason: the bracket publishes
     // while the calendar still says regular season, and it's worth having from
@@ -353,7 +364,13 @@ async function doFullUpdate({ withBetting = false } = {}) {
         if (trailingWeek != null) {
             console.log(`Regular week ${trailingWeek} still has games to finalize — pulling it alongside the postseason`);
             var trailing = await retrieveGamesModule.massRetrieveGames(trailingWeek, "regular");
-            if (trailing) {
+            if (ingestFailure(trailing)) {
+                // Flagged like any other failed slate: this pull exists to land a
+                // late regular-season result, and a silent miss here loses it.
+                ingestFailed = `regular week ${trailingWeek}`;
+                ingestError = ingestFailure(trailing);
+                console.log(`Regular week ${trailingWeek} ingest failed (${ingestError}) — scoring the games already stored`);
+            } else {
                 gamesNew += (trailing.newGames || []).length;
                 gamesUpdated += (trailing.existingGames || []).length;
             }
@@ -370,9 +387,12 @@ async function doFullUpdate({ withBetting = false } = {}) {
         // standings for two days. The games already in Mongo are still fully
         // scoreable, so score them and report the ingest failure separately —
         // the same way the trailing-week block above carries on.
-        if (!games) {
-            ingestFailed = 'postseason';
-            console.log('Postseason game ingest failed — scoring the games already stored');
+        if (ingestFailure(games)) {
+            // Appended, not overwritten, when the trailing week failed too.
+            ingestFailed = ingestFailed ? `${ingestFailed} + postseason` : 'postseason';
+            ingestError = ingestError ? `${ingestError}; ${ingestFailure(games)}` : ingestFailure(games);
+            games = undefined;
+            console.log(`Postseason game ingest failed (${ingestError}) — scoring the games already stored`);
         } else {
             gamesNew += games.newGames.length;
             gamesUpdated += games.existingGames.length;
@@ -411,9 +431,10 @@ async function doFullUpdate({ withBetting = false } = {}) {
         // standings for two days. The games already in Mongo are still fully
         // scoreable, so score them and report the ingest failure separately —
         // the same way the trailing-week block above carries on.
-        if (!games) {
+        if (ingestFailure(games)) {
             ingestFailed = `regular week ${weekNumber}`;
-            console.log(`Week ${weekNumber} game ingest failed — scoring the games already stored`);
+            ingestError = ingestFailure(games);
+            console.log(`Week ${weekNumber} game ingest failed (${ingestError}) — scoring the games already stored`);
         } else {
             gamesNew = games.newGames.length;
             gamesUpdated = games.existingGames.length;
@@ -439,7 +460,7 @@ async function doFullUpdate({ withBetting = false } = {}) {
         console.log('Parlay resolution failed (non-fatal):', err.message);
     }
 
-    return { week, seasonType, teams: teamCount, gamesNew, gamesUpdated, remainingCalls, ingestFailed };
+    return { week, seasonType, teams: teamCount, gamesNew, gamesUpdated, remainingCalls, ingestFailed, ingestError };
 }
 
 // The heavy post-completion pass, run over batches of newly completed games.
