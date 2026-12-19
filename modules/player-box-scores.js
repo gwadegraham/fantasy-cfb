@@ -30,14 +30,33 @@ function num(v) {
 }
 
 // Collect athletes from a CFBD category, keyed by athlete name.
-// Returns Map<name, { name, ...stats }>.
+// Returns Map<name, { name, id, ...stats }>.
+//
+// `id` is CFBD's athlete id, which IS the ESPN athlete id (measured: Ohio
+// State's 2026 roster, 119 of 119). It is what a player page links on, and
+// what ESPN's headshot CDN is keyed by. Kept only when it is a plain positive
+// integer string: anything else (blank, a team-total row's negative id) is
+// left off, so a row never links to a player that does not exist.
+//
+// Still keyed by NAME, as before: the id rides along. Keying by id would
+// split one player in two whenever a single type omitted it.
+function athleteId(v) {
+    const s = v == null ? '' : String(v).trim();
+    return /^[1-9]\d*$/.test(s) ? s : undefined;
+}
+
 function collectAthletes(types) {
     const byName = new Map();
     for (const t of (types || [])) {
         for (const a of (t.athletes || [])) {
             const name = a.name || 'Unknown';
             if (!byName.has(name)) byName.set(name, { name });
-            byName.get(name)[t.name] = a.stat;
+            const row = byName.get(name);
+            row[t.name] = a.stat;
+            if (row.id === undefined) {
+                const id = athleteId(a.id);
+                if (id) row.id = id;
+            }
         }
     }
     return byName;
@@ -50,6 +69,7 @@ function normalizePassing(types) {
             const ca = String(a['C/ATT'] || '0/0').split('/');
             return {
                 name: a.name,
+                id: a.id,
                 c: num(ca[0]),
                 att: num(ca[1]),
                 yds: num(a.YDS),
@@ -68,6 +88,7 @@ function normalizeRushing(types) {
     return [...athletes.values()]
         .map(a => ({
             name: a.name,
+            id: a.id,
             car: num(a.CAR),
             yds: num(a.YDS),
             td: num(a.TD),
@@ -83,6 +104,7 @@ function normalizeReceiving(types) {
     return [...athletes.values()]
         .map(a => ({
             name: a.name,
+            id: a.id,
             rec: num(a.REC),
             yds: num(a.YDS),
             td: num(a.TD),
@@ -98,6 +120,7 @@ function normalizeDefensive(types) {
     return [...athletes.values()]
         .map(a => ({
             name: a.name,
+            id: a.id,
             tot: num(a.TOT),
             solo: num(a.SOLO),
             tfl: num(a.TFL),
@@ -119,6 +142,7 @@ function normalizeKicking(types) {
             const xpm = num(xp[0]), xpa = num(xp[1]);
             return {
                 name: a.name,
+                id: a.id,
                 fgm, fga,
                 pct: fga > 0 ? Math.round((fgm / fga) * 1000) / 10 : 0,
                 lng: num(a.LONG),
@@ -136,6 +160,7 @@ function normalizePunting(types) {
     return [...athletes.values()]
         .map(a => ({
             name: a.name,
+            id: a.id,
             no: num(a.NO),
             yds: num(a.YDS),
             avg: num(a.AVG),
@@ -222,7 +247,7 @@ async function ingestPlayerStats(season, week, seasonType, gameIds) {
 
 module.exports = {
     fetchPlayerStats, normalizePlayerStats, ingestPlayerStats,
-    collectAthletes, LIMITS, CATEGORY_NORMALIZERS,
+    collectAthletes, athleteId, LIMITS, CATEGORY_NORMALIZERS,
     // individual normalizers exported for testing
     normalizePassing, normalizeRushing, normalizeReceiving,
     normalizeDefensive, normalizeKicking, normalizePunting,

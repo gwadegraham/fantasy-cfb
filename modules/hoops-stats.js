@@ -73,6 +73,9 @@ function slimTeam(row) {
 function slimPlayer(p) {
     return {
         athleteId: num(p.athleteId),
+        // The ESPN athlete id (CBBD's athleteSourceId) — the headshot key.
+        // A string, like the roster's sourceId.
+        sourceId: p.athleteSourceId != null && String(p.athleteSourceId).trim() ? String(p.athleteSourceId).trim() : undefined,
         name: p.name,
         position: p.position || undefined,
         games: num(p.games),

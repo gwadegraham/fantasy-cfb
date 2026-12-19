@@ -596,6 +596,21 @@ describe('ESPN stands in until CBBD\'s own data is stored', () => {
         expect(get).not.toHaveBeenCalled();
     });
 
+    test('a live box\'s ESPN ids become our athleteIds from the roster — without touching ESPN\'s cached copy', async () => {
+        const HoopsRoster = require('../models/hoopsRoster');
+        await HoopsRoster.create({ season: SEASON, athleteId: 198977, sourceId: '5041935', name: 'Isaiah Evans', jersey: '3' });
+        const cached = { gameId: 500, season: SEASON, source: 'espn',
+            home: { teamId: 1, points: 41, players: [{ espnId: '5041935', name: 'Isaiah Evans', points: 12 }, { espnId: '1', name: 'Unknown', points: 0 }] },
+            away: { teamId: 2, points: 38, players: [] } };
+        stubEspn({ box: cached, shots: ESPN_SHOTS });
+        await HoopsGame.updateOne({ id: 500 }, { $set: { status: 'in_progress' } });
+        const p = await gamePage.build(500, { now: NOW });
+        expect(p.box.home.players[0]).toEqual({ espnId: '5041935', name: 'Isaiah Evans', points: 12, athleteId: 198977 });
+        expect(p.box.home.players[1]).not.toHaveProperty('athleteId');
+        expect(p.box.home.points).toBe(41);
+        expect(cached.home.players[0]).not.toHaveProperty('athleteId');
+    });
+
     test('a final with CBBD\'s box, chart and log stored: those, and ESPN is never asked', async () => {
         const espn = stubEspn();
         await HoopsBoxScore.create({ gameId: 500, season: SEASON, home: { teamId: 1, points: 75 }, away: { teamId: 2, points: 60 } });

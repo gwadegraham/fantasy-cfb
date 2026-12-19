@@ -38,6 +38,7 @@ const side = {
 
 const playerSchema = new mongoose.Schema({
     athleteId: Number,
+    sourceId: String,    // ESPN athlete id (CBBD athleteSourceId)
     name: String,
     position: String,
     games: Number,

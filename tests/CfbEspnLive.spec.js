@@ -39,6 +39,21 @@ describe('shape', () => {
         expect(flipped.leaders.home.rushingYards.name).toBe('Nick Woodford');
     });
 
+    test('each line keeps ESPN\'s athlete id (== CFBD\'s), for player links', () => {
+        // The fixture was saved with names only; the live feed sends athlete.id
+        // (checked 17 Dec 2026: Jadyn Glasser is 5149056).
+        const withIds = JSON.parse(JSON.stringify(SUMMARY));
+        let n = 0;
+        for (const team of withIds.boxscore.players) for (const cat of team.statistics || []) for (const a of cat.athletes || []) {
+            if (a.athlete) a.athlete.id = a.athlete.displayName === 'Jadyn Glasser' ? '5149056' : String(9000000 + (++n));
+        }
+        const shaped = live.shape(GAME)(withIds);
+        expect(shaped.playerStats.away.passing[0]).toMatchObject({ name: 'Jadyn Glasser', id: '5149056' });
+        expect(shaped.playerStats.away.rushing.every(p => /^\d+$/.test(p.id))).toBe(true);
+        // The saved fixture, with no ids: lines simply have none.
+        expect(out.playerStats.away.passing[0].id).toBeUndefined();
+    });
+
     test('ESPN\'s "Team" row is not a player; QBR is null, not 0', () => {
         const names = out.playerStats.away.rushing.map(p => p.name);
         expect(names).toContain('Nick Woodford');
