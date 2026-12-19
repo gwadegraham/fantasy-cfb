@@ -58,7 +58,7 @@ describe('gamesResponseError', () => {
     it('flags a non-OK CFBD response and surfaces its message', () => {
         // What CFBD returns for an empty week: 400 + a JSON object, not an array.
         const body = { message: 'Validation Failed', details: { week: {} } };
-        expect(gamesResponseError(false, 400, body)).toBe('Validation Failed');
+        expect(gamesResponseError(false, 400, body)).toBe('CFBD 400: Validation Failed');
     });
 
     it('flags a non-array body even on a 200 (would otherwise be "not iterable")', () => {

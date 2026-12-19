@@ -885,15 +885,26 @@ router.post('/week/mass-create', async (req, res) => {
             'Authorization': process.env.CFBD_API_KEY
             }
         });
-
-        gameData = await response.json();
     } catch (err) {
         console.log('Game ingest could not reach CFBD:', err.message);
         return res.status(502).json({ message: `Could not reach CFBD: ${err.message}` });
     }
 
+    // Parsed apart from the fetch so a non-JSON body (a gateway's HTML error
+    // page) is reported with CFBD's status, not as "could not reach CFBD".
+    // This message ends up in the scoring job's JobRun row, so it must name it.
+    const bodyText = await response.text().catch(() => '');
+    try {
+        gameData = JSON.parse(bodyText);
+    } catch (err) {
+        const snippet = bodyText.replace(/\s+/g, ' ').trim().slice(0, 120);
+        console.log(`Game ingest: CFBD ${response.status} answered a non-JSON body: ${snippet}`);
+        return res.status(502).json({ message: `CFBD ${response.status}, non-JSON body: ${snippet || '(empty)'}` });
+    }
+
     var responseError = gamesResponseError(response.ok, response.status, gameData);
     if (responseError) {
+        console.log('Game ingest: CFBD error:', responseError);
         return res.status(400).json({ message: responseError });
     }
 
