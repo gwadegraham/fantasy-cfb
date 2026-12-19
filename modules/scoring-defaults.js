@@ -44,6 +44,9 @@ const GRAHAM_DEFAULTS = {
     confChampionship: 5,
     bowlWin: 6,
     cfpFirstRound: 6,
+    // The 24-team field's new round (2027+). Never fires before 2027, so adding
+    // it changes no past season.
+    cfpSecondRound: 6,
     cfpQuarterfinal: 6,
     cfpQuarterfinalTop4Bonus: 6,
     cfpSemifinal: 6,
@@ -133,7 +136,7 @@ const STRUCTURES = {
             { condition: 'cfpQuarterfinal', pointsKey: 'cfpQuarterfinal', label: 'CFP Quarterfinal appearance', displayOrder: 5 },
             { condition: 'cfpSemifinal', pointsKey: 'cfpSemifinal', label: 'CFP Semifinal appearance', displayOrder: 6 },
             { condition: 'nationalChampionship', pointsKey: 'nationalChampionship', label: 'National Championship appearance (win or lose)', displayOrder: 7 },
-            { condition: 'cfpFirstRoundLoss', pointsKey: 'cfpAppearance', label: 'CFP appearance (first-round exit)', displayOrder: 4 },
+            { condition: 'cfpFirstRoundLoss', pointsKey: 'cfpAppearance', label: 'CFP appearance (out before the quarterfinals)', displayOrder: 4, stacksNote: 'A first-round exit, or from 2027 a second-round exit. A team that wins on to the quarterfinals is paid there instead.' },
             { condition: 'bowlAppearance', pointsKey: 'bowlAppearance', label: 'Non-playoff bowl appearance', additive: true, displayOrder: 2, stacksNote: 'A bowl win also earns these bowl-appearance points.' },
             { condition: 'bowlWin', pointsKey: 'bowlWin', label: 'Non-playoff bowl win', displayOrder: 3 },
             { condition: 'confChampionship', pointsKey: 'confChampionship', label: 'Conference championship win', displayOrder: 1 }
@@ -150,10 +153,13 @@ const STRUCTURES = {
         ],
         postseason: [
             { condition: 'cfpFirstRound', pointsKey: 'cfpFirstRound', label: 'CFP First Round appearance', displayOrder: 3 },
-            { condition: 'cfpQuarterfinalTop4Bonus', pointsKey: 'cfpQuarterfinalTop4Bonus', label: 'CFP Quarterfinal — top-4 seed bye bonus', additive: true, displayOrder: 5, stacksNote: 'A top-4 seed earns this on top of the CFP Quarterfinal appearance.' },
-            { condition: 'cfpQuarterfinal', pointsKey: 'cfpQuarterfinal', label: 'CFP Quarterfinal appearance', displayOrder: 4 },
-            { condition: 'cfpSemifinal', pointsKey: 'cfpSemifinal', label: 'CFP Semifinal appearance', displayOrder: 6 },
-            { condition: 'nationalChampionshipWin', pointsKey: 'nationalChampionship', label: 'National Championship win', displayOrder: 7 },
+            // Additive, so it must sit ahead of every round rule it can stack on
+            // (the second round from 2027, the quarterfinal before that).
+            { condition: 'cfpQuarterfinalTop4Bonus', pointsKey: 'cfpQuarterfinalTop4Bonus', label: 'CFP bye bonus', additive: true, displayOrder: 5, stacksNote: 'A seed with a first-round bye earns this in its first game, on top of that round\'s points: the top 4 at the quarterfinals through 2026, the top 8 at the second round from 2027.' },
+            { condition: 'cfpSecondRound', pointsKey: 'cfpSecondRound', label: 'CFP Second Round appearance (2027+)', displayOrder: 4 },
+            { condition: 'cfpQuarterfinal', pointsKey: 'cfpQuarterfinal', label: 'CFP Quarterfinal appearance', displayOrder: 6 },
+            { condition: 'cfpSemifinal', pointsKey: 'cfpSemifinal', label: 'CFP Semifinal appearance', displayOrder: 7 },
+            { condition: 'nationalChampionshipWin', pointsKey: 'nationalChampionship', label: 'National Championship win', displayOrder: 8 },
             { condition: 'bowlWin', pointsKey: 'bowlWin', label: 'Non-playoff bowl win', displayOrder: 2 },
             { condition: 'confChampionship', pointsKey: 'confChampionship', label: 'Conference championship win', displayOrder: 1 }
         ]
