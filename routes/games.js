@@ -905,7 +905,11 @@ router.post('/week/mass-create', async (req, res) => {
     var responseError = gamesResponseError(response.ok, response.status, gameData);
     if (responseError) {
         console.log('Game ingest: CFBD error:', responseError);
-        return res.status(400).json({ message: responseError });
+        // A CFBD 5xx is CFBD's outage, not a bad request, and massRetrieveGames
+        // retries anything 5xx — so answer 502 for it. A CFBD 4xx (bad params,
+        // 429) stays a 400: asking again straight away won't change the answer.
+        const status = response.status >= 500 ? 502 : 400;
+        return res.status(status).json({ message: responseError });
     }
 
     // CFBD reports remaining monthly calls on every response — surface it so the

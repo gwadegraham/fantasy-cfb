@@ -497,6 +497,19 @@ describe('POST /games/week/mass-create', () => {
         expect(res.body.message).toBe('CFBD 429: rate limited');
     });
 
+    // massRetrieveGames retries a 5xx and not a 4xx, so CFBD's own outage must
+    // come back as a 5xx — it used to be a 400, which read as a bad request.
+    test('answers 502 when CFBD itself answers a 5xx', async () => {
+        global.fetch = jest.fn(() => Promise.resolve({
+            ok: false, status: 502,
+            text: () => Promise.resolve(JSON.stringify({ message: 'Bad gateway' })),
+            headers: { get: () => null }
+        }));
+        const res = await request(app).post('/games/week/mass-create').send({ week: 1, seasonType: 'regular' });
+        expect(res.status).toBe(502);
+        expect(res.body.message).toBe('CFBD 502: Bad gateway');
+    });
+
     // A gateway in front of CFBD can answer an HTML page. That used to throw out
     // of response.json() into the "Could not reach CFBD" branch, which dropped
     // the status — the one fact that says what went wrong.
