@@ -77,6 +77,69 @@ function stripAbsentScores(game) {
     return game;
 }
 
+// Pauses before the 2nd and 3rd attempt of a game ingest. Sized for CFBD's
+// blips, not a long outage: the weekend's 5xx runs on the live poller mostly
+// cleared inside a minute, and a scoring job that waits much longer than that
+// starts to overlap the next poller-driven rescore. Worst case adds ~20s of
+// pauses plus two more 30s-capped requests to a job with no time limit of its own.
+const INGEST_RETRY_DELAYS_MS = [5000, 15000];
+
+function defaultSleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// One POST to /games/week/mass-create. Answers { value } — the route payload,
+// or a { failed } that is final — or { failed, retryable: true } when asking
+// again could change the answer — any 5xx (our 502 for a CFBD outage, Heroku's 503 H12
+// page) or a request that never got a response. A 4xx is a definite answer.
+//
+// On failure massRetrieveGames answers { failed: <reason> } rather than
+// undefined, so the job report can say WHY the slate didn't ingest. Until Dec
+// 2026 the reason only reached the dyno log, which Heroku keeps for ~1500
+// lines — gone by morning — so seven failed nightly ingests went undiagnosed.
+async function ingestOnce(week, seasonType) {
+    const payload = { seasonType };
+    if (week != null && week !== '') payload.week = String(week);
+
+    let response;
+    try {
+        response = await internalFetch(`${process.env.URL}/games/week/mass-create`, {
+            method: 'POST',
+            headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        });
+    } catch (err) {
+        const reason = `request error: ${err && err.message ? err.message : String(err)}`;
+        console.log("Failed to save new games:", reason);
+        return { failed: reason, retryable: true };
+    }
+
+    // Never JSON.parse a body we haven't confirmed is ours. What sits in
+    // front of this API is not always this API: Heroku answers an H12 (30s
+    // request timeout) or a 503 with an HTML error page, and parsing that
+    // threw "Unexpected token '<'" straight out of massRetrieveGames —
+    // killing doFullUpdate before scoring on 12-13 Sep 2026. The route is
+    // batched now so it finishes well inside the ceiling, but the caller
+    // should degrade rather than explode if it ever creeps back.
+    if (response.status != 201) {
+        const reason = await failureMessage(response);
+        console.log("Failed to save new games:", reason);
+        return response.status >= 500
+            ? { failed: reason, retryable: true }
+            : { value: { failed: reason } };
+    }
+
+    const dataToReturn = await response.json().catch(() => undefined);
+    if (!dataToReturn) {
+        return { value: { failed: 'HTTP 201 — unreadable response body' } };
+    }
+    console.log("New Games Successfully Saved");
+    return { value: dataToReturn };
+}
+
 module.exports = {
 
     retrieveTeams: async () => {
@@ -107,47 +170,21 @@ module.exports = {
     // pull every CFP round at once. Returns { newGames, existingGames,
     // remainingCalls } — remainingCalls comes from CFBD's x-calllimit-remaining
     // header so callers can track the budget for free.
-    massRetrieveGames: async (week, seasonType) => {
-        const payload = { seasonType };
-        if (week != null && week !== '') payload.week = String(week);
-
-        // On failure this answers { failed: <reason> } rather than undefined, so
-        // the job report can say WHY the slate didn't ingest. Until Dec 2026 the
-        // reason only reached the dyno log, which Heroku keeps for ~1500 lines —
-        // gone by morning — so seven failed nightly ingests went undiagnosed.
-        let response;
-        try {
-            response = await internalFetch(`${process.env.URL}/games/week/mass-create`, {
-                method: 'POST',
-                headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(payload)
-            });
-        } catch (err) {
-            const reason = `request error: ${err && err.message ? err.message : String(err)}`;
-            console.log("Failed to save new games:", reason);
-            return { failed: reason };
+    massRetrieveGames: async (week, seasonType, { retryDelaysMs = INGEST_RETRY_DELAYS_MS, sleep = defaultSleep } = {}) => {
+        // A transient failure is retried: each pause in retryDelaysMs buys one
+        // more attempt. Weekend of 19-20 Dec 2026 both failed ingests were CFBD
+        // outages (a 502, and a hang that ran our route into Heroku's 30s H12),
+        // while the live pollers saw CFBD recover within seconds to minutes.
+        for (let attempt = 1; ; attempt++) {
+            const result = await ingestOnce(week, seasonType);
+            if (!result.retryable) return result.value;
+            if (attempt > retryDelaysMs.length) {
+                return { failed: attempt > 1 ? `${result.failed} — after ${attempt} attempts` : result.failed };
+            }
+            const delay = retryDelaysMs[attempt - 1];
+            console.log(`Game ingest attempt ${attempt} failed (${result.failed}); retrying in ${delay / 1000}s`);
+            await sleep(delay);
         }
-
-        // Never JSON.parse a body we haven't confirmed is ours. What sits in
-        // front of this API is not always this API: Heroku answers an H12 (30s
-        // request timeout) or a 503 with an HTML error page, and parsing that
-        // threw "Unexpected token '<'" straight out of massRetrieveGames —
-        // killing doFullUpdate before scoring on 12-13 Sep 2026. The route is
-        // batched now so it finishes well inside the ceiling, but the caller
-        // should degrade rather than explode if it ever creeps back.
-        if (response.status != 201) {
-            const reason = await failureMessage(response);
-            console.log("Failed to save new games:", reason);
-            return { failed: reason };
-        }
-
-        const dataToReturn = await response.json().catch(() => undefined);
-        if (!dataToReturn) return { failed: 'HTTP 201 — unreadable response body' };
-        console.log("New Games Successfully Saved");
-        return dataToReturn;
     },
 
     retrieveGameBySeasonWeekTeam: async (season, week, team) => {
@@ -176,5 +213,6 @@ module.exports = {
     massCreateInputError: massCreateInputError,
     gamesResponseError: gamesResponseError,
     stripAbsentScores: stripAbsentScores,
-    LIVE_SCORE_FIELDS: LIVE_SCORE_FIELDS
+    LIVE_SCORE_FIELDS: LIVE_SCORE_FIELDS,
+    INGEST_RETRY_DELAYS_MS: INGEST_RETRY_DELAYS_MS
 };
