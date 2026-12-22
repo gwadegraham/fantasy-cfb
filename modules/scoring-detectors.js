@@ -14,6 +14,7 @@
 // path runs unchanged. See the block comment above bracketRound().
 
 const { ROUNDS, teamInGame } = require('./cfp-bracket');
+const { formatForSeason } = require('./cfp-format');
 
 // --- low-level game predicates -------------------------------------------
 
@@ -98,6 +99,14 @@ function isFirstRound(game, bracket) {
     return notesIncludes(game, "first round") && (game.seasonType == "postseason");
 }
 
+// The 24-team format's new round (2027+). The notes path matches CFBD's
+// "College Football Playoff Second Round" the same way the first round does.
+function isSecondRound(game, bracket) {
+    var round = bracketRound(bracket);
+    if (round) return round === ROUNDS.SECOND_ROUND;
+    return notesIncludes(game, "second round") && (game.seasonType == "postseason");
+}
+
 function isQuarterFinalist(game, bracket) {
     var round = bracketRound(bracket);
     if (round) return round === ROUNDS.QUARTERFINAL;
@@ -116,19 +125,34 @@ function isFinalist(game, bracket) {
     return notesIncludes(game, "national championship") && (game.seasonType == "postseason");
 }
 
-// The top-4 seeds get a bye, so they enter at the quarterfinal. The bracket says
-// which team that is outright. Without it, the only available signal is that the
-// bye seed hosts the quarterfinal — true in 2024 and 2025, but an inference off
-// the home/away fields rather than a stated fact.
-function isTop4Seed(game, teamId, bracket) {
+// A bye seed's FIRST game — where Graham's bye bonus is paid, standing in for
+// the round the team skipped. Which round that is depends on the format
+// (modules/cfp-format.js): the quarterfinal for the 12-team field's top 4
+// (2024-2026), the second round for the 24-team field's top 8 (2027+).
+//
+// The bracket says which teams had a bye outright. Without it, the only
+// available signal is that the bye seed hosts that game: true of every
+// 12-team quarterfinal on file (2024, 2025) and stated by the CFP for the
+// 24-team second round, which is played on the bye seed's campus.
+//
+// A game with no usable season reads as the 12-team format, which is what
+// this always assumed — the draft projection's synthesized games carry
+// season 0.
+function isByeSeedEntry(game, teamId, bracket) {
+    var entry = formatForSeason(game && game.season).byeEntryRound;
+    if (!entry) return false;
     var round = bracketRound(bracket);
     if (round) {
-        if (round !== ROUNDS.QUARTERFINAL) return false;
+        if (round !== entry) return false;
         var team = teamInGame(bracket, teamId);
         return !!(team && team.firstRoundBye);
     }
-    return isQuarterFinalist(game) && (game.homeId == teamId);
+    var atEntry = entry === ROUNDS.SECOND_ROUND ? isSecondRound(game) : isQuarterFinalist(game);
+    return atEntry && (game.homeId == teamId);
 }
+
+// Kept under its old name for callers and tests that predate the 24-team field.
+var isTop4Seed = isByeSeedEntry;
 
 // --- context ------------------------------------------------------------
 
@@ -204,10 +228,18 @@ const CONDITIONS = {
     // !won is true, so it paid Claunts' first-round EXIT points to all eight
     // teams the moment the bracket was set, then took them back from each
     // winner at the final whistle (Dec 2026).
+    //
+    // cfpFirstRoundLoss keeps its name (stored `disabled` lists refer to it) but
+    // means "out before the quarterfinals": in the 24-team field (2027+) a
+    // second-round exit pays Claunts' CFP-appearance value too. Before 2027
+    // there is no second round, so it is exactly the first-round exit it was.
     cfpFirstRound: (ctx) => isFirstRound(ctx.game, ctx.bracket),
-    cfpFirstRoundLoss: (ctx) => isFirstRound(ctx.game, ctx.bracket) && ctx.final && !ctx.won,
+    cfpFirstRoundLoss: (ctx) => (isFirstRound(ctx.game, ctx.bracket) || isSecondRound(ctx.game, ctx.bracket)) && ctx.final && !ctx.won,
+    cfpSecondRound: (ctx) => isSecondRound(ctx.game, ctx.bracket),
     cfpQuarterfinal: (ctx) => isQuarterFinalist(ctx.game, ctx.bracket),
-    cfpQuarterfinalTop4Bonus: (ctx) => isTop4Seed(ctx.game, ctx.team, ctx.bracket),
+    // Old name, kept for stored configs: the bye bonus, paid in a bye seed's
+    // first game (QF through 2026, second round from 2027).
+    cfpQuarterfinalTop4Bonus: (ctx) => isByeSeedEntry(ctx.game, ctx.team, ctx.bracket),
     cfpSemifinal: (ctx) => isSemiFinalist(ctx.game, ctx.bracket),
     nationalChampionship: (ctx) => isFinalist(ctx.game, ctx.bracket),           // appearance (Claunts)
     nationalChampionshipWin: (ctx) => ctx.won && isFinalist(ctx.game, ctx.bracket) // win only (Graham)
@@ -218,7 +250,7 @@ module.exports = {
     buildContext,
     // exported for reuse/tests:
     isConference, findPoll, rankValue, isPowerFiveUpset, POWER_CONFERENCES,
-    isConferenceChampion, isBowlGame, isFirstRound,
-    isQuarterFinalist, isSemiFinalist, isFinalist, isTop4Seed,
+    isConferenceChampion, isBowlGame, isFirstRound, isSecondRound,
+    isQuarterFinalist, isSemiFinalist, isFinalist, isTop4Seed, isByeSeedEntry,
     bracketRound
 };
