@@ -129,6 +129,8 @@ function dispatchAlerts(applied) {
 // ~3,000 identical red rows on the shared free-tier cluster. A different
 // error, or any success, records at once.
 const ERROR_EVERY_MS = 15 * 60 * 1000;
+// How many mismatched games a JobRun message spells out before "+N more".
+const MISMATCHES_LISTED = 3;
 let lastError = null;
 async function record(status, summary, nowMs = Date.now(), key = summary) {
     if (status === 'error') {
@@ -230,9 +232,20 @@ async function tick({ now = new Date() } = {}) {
     // id-mismatch the scoreboard module warns about — loud, not quiet.
     if (applied.rows > 0 && applied.matched === 0) failed = failed || 'no scoreboard game matched a stored game';
     // Teams disagreeing on a matched id is the PARTIAL collision the 0-matched
-    // alarm misses: those rows were skipped, and someone should know.
-    if (applied.mismatched) failed = failed || `${applied.mismatched} scoreboard game(s) matched an id but not its teams`;
-    if (applied.mismatched) bits.push(`${applied.mismatched} team mismatch(es) skipped`);
+    // alarm misses: those rows were skipped, and someone should know. The
+    // games' ids go in the error key (a new game is a new error, not a
+    // repeat) and both team pairs in the message, which is all anyone has to
+    // diagnose it by: the scoreboard only ever lists the days around now.
+    if (applied.mismatched) {
+        const listed = applied.mismatches.slice(0, MISMATCHES_LISTED);
+        const more = applied.mismatched > listed.length ? `; +${applied.mismatched - listed.length} more` : '';
+        // Sorted: the scoreboard's row order is not promised, and a reorder
+        // must not read as a new error.
+        const ids = applied.mismatches.map(m => m.id).sort((a, b) => a - b);
+        failed = failed || `${applied.mismatched} scoreboard game(s) matched an id but not its teams: ${ids.join(', ')}`;
+        bits.push(`${applied.mismatched} team mismatch(es) skipped (${listed.map(m => `game ${m.id}: scoreboard ${m.scoreboard}, stored ${m.stored}`).join('; ')}${more})`);
+    }
+    if (applied.swapped) bits.push(`${applied.swapped} with home/away swapped`);
 
     const summary = bits.join(', ');
     // Recorded only when something a manager can see in the standings
