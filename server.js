@@ -96,7 +96,7 @@ app.use((req, res, next) => {
     res.locals.devMode = devRole.DEV;
     res.locals.canSpoof = devRole.DEV && devRole.isRealAdmin(req);
     res.locals.spoof = devRole.readSpoof(req); // {roles, league} | null, for the dev widget
-    res.locals.holiday = holiday.isHolidaySeason(); // Christmas snow + hat, Dec 15 – Jan 1 CT
+    res.locals.holiday = holiday.isHolidaySeason(); // Christmas snow + hat, Black Friday – Jan 1 CT
     next();
 });
 

@@ -1,6 +1,6 @@
 // Christmas snow: flakes fall over every page and pile up on top of the cards
 // and along the phone tab bar. Loaded by the navbar only while
-// modules/holiday.js says it's the season (Dec 15 – Jan 1, Central).
+// modules/holiday.js says it's the season (day after Thanksgiving – Jan 1, Central).
 //
 // Fresh on every page, starting from a light dusting so a page never loads
 // bare; falling snow builds it to full depth over a couple of minutes.
