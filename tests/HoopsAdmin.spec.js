@@ -234,7 +234,10 @@ describe('GET /hoops/admin/status', () => {
             { season: SEASON, athleteId: 1, teamId: 1, jersey: '2', fetchedAt: new Date('2026-11-01T00:00:00Z') },
             { season: SEASON, athleteId: 2, teamId: 1, jersey: '00', fetchedAt: new Date('2026-11-03T00:00:00Z') },
             { season: SEASON, athleteId: 3, teamId: 2, jersey: '5', fetchedAt: new Date('2026-11-02T00:00:00Z') },
-            { season: 2026, athleteId: 3, teamId: 9, jersey: '1' }
+            { season: 2026, athleteId: 3, teamId: 9, jersey: '1' },
+            // Kept for an ESPN id, with no number: not a "numbered player",
+            // and its team (3) has no numbered player either.
+            { season: SEASON, athleteId: 4, teamId: 3, sourceId: '5000004', fetchedAt: new Date('2026-11-01T00:00:00Z') }
         ]);
         const res = await request(appAs(['Admin'])).get('/hoops/admin/status');
         expect(res.status).toBe(200);

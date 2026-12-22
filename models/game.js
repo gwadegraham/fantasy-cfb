@@ -212,27 +212,27 @@ const gameSchema = new mongoose.Schema({
         type: Map,
         of: new mongoose.Schema({
             passing: [new mongoose.Schema({
-                name: String, c: Number, att: Number, yds: Number,
+                name: String, id: String, c: Number, att: Number, yds: Number,
                 td: Number, int: Number, qbr: Number
             }, { _id: false })],
             rushing: [new mongoose.Schema({
-                name: String, car: Number, yds: Number,
+                name: String, id: String, car: Number, yds: Number,
                 td: Number, lng: Number
             }, { _id: false })],
             receiving: [new mongoose.Schema({
-                name: String, rec: Number, yds: Number,
+                name: String, id: String, rec: Number, yds: Number,
                 td: Number, lng: Number
             }, { _id: false })],
             defensive: [new mongoose.Schema({
-                name: String, tot: Number, solo: Number,
+                name: String, id: String, tot: Number, solo: Number,
                 tfl: Number, sacks: Number, int: Number
             }, { _id: false })],
             kicking: [new mongoose.Schema({
-                name: String, fgm: Number, fga: Number,
+                name: String, id: String, fgm: Number, fga: Number,
                 pct: Number, lng: Number, xpm: Number, xpa: Number, pts: Number
             }, { _id: false })],
             punting: [new mongoose.Schema({
-                name: String, no: Number, yds: Number,
+                name: String, id: String, no: Number, yds: Number,
                 avg: Number, lng: Number, tb: Number, in20: Number
             }, { _id: false })],
         }, { _id: false })

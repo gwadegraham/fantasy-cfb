@@ -1,7 +1,7 @@
 const {
     normalizePassing, normalizeRushing, normalizeReceiving,
     normalizeDefensive, normalizeKicking, normalizePunting,
-    normalizePlayerStats, collectAthletes, LIMITS
+    normalizePlayerStats, collectAthletes, athleteId, LIMITS
 } = require('../modules/player-box-scores');
 
 // ---- collectAthletes -------------------------------------------------------
@@ -15,6 +15,24 @@ describe('collectAthletes', () => {
         ];
         const map = collectAthletes(types);
         expect(map.get('QB1')).toEqual({ name: 'QB1', YDS: '250', TD: '3', INT: '1' });
+    });
+
+    // The id is CFBD's athlete id (== ESPN's): what a player page links on.
+    it('keeps the athlete id, from whichever type carries it', () => {
+        const map = collectAthletes([
+            { name: 'YDS', athletes: [{ name: 'QB1', stat: '250' }] },
+            { name: 'TD', athletes: [{ id: '4431009', name: 'QB1', stat: '3' }] },
+            { name: 'INT', athletes: [{ id: 4431009, name: 'QB1', stat: '1' }] },
+        ]);
+        expect(map.get('QB1')).toEqual({ name: 'QB1', id: '4431009', YDS: '250', TD: '3', INT: '1' });
+    });
+
+    it('a blank, negative or non-numeric id is left off, never stored', () => {
+        for (const bad of [undefined, null, '', '  ', '-1007', '0', 'abc', '12a']) {
+            const row = collectAthletes([{ name: 'YDS', athletes: [{ id: bad, name: 'X', stat: '1' }] }]).get('X');
+            expect(row).not.toHaveProperty('id');
+        }
+        expect(athleteId(' 5149056 ')).toBe('5149056');
     });
 
     it('handles missing/empty types gracefully', () => {
@@ -192,3 +210,20 @@ describe('normalizePlayerStats', () => {
         expect(normalizePlayerStats(undefined)).toEqual({});
     });
 });
+
+// ---- ids through every category ---------------------------------------------
+
+describe('every category keeps the athlete id', () => {
+    const t = (name, stats) => Object.entries(stats).map(([k, v]) => ({ name: k, athletes: [{ id: '777', name, stat: v }] }));
+    it.each([
+        ['passing', normalizePassing, { 'C/ATT': '10/20', YDS: '100' }],
+        ['rushing', normalizeRushing, { CAR: '5', YDS: '40' }],
+        ['receiving', normalizeReceiving, { REC: '3', YDS: '30' }],
+        ['defensive', normalizeDefensive, { TOT: '4' }],
+        ['kicking', normalizeKicking, { FG: '1/1', XP: '2/2', PTS: '5' }],
+        ['punting', normalizePunting, { NO: '3', YDS: '120' }],
+    ])('%s', (_, fn, stats) => {
+        expect(fn(t('P', stats))[0]).toMatchObject({ name: 'P', id: '777' });
+    });
+});
+
