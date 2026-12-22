@@ -347,6 +347,8 @@ db.on('open', async () => {
 // Public, no-login announcement pages (/season-preview, /hardwood): see
 // modules/announcement-page.js.
 require('./modules/announcement-page').mount(app, __dirname);
+// The iPhone home-screen widget: /widget (setup page) and /widget/data.
+require('./modules/phone-widget').mount(app, { requiresAuth });
 // The logged-out root's link preview (app.get('/') below).
 const rootSharePage = require('./modules/root-share-page');
 
