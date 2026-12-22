@@ -1,0 +1,42 @@
+/* Christmas dress-up (modules/holiday.js gates it; only loaded while it's on).
+
+   The hat: positioned in em against .brand-title, so it lands on the C of
+   CAMPUS at every --brand-size (phone 2.1rem, desktop 2.4rem). */
+.brand-title { position: relative; }
+.brand-hat {
+    position: absolute;
+    z-index: 2;                    /* over CAMPUS; .brand-clash is z-index 1 */
+    pointer-events: none;
+    /* Kept inside the navbar's own box: in a browser tab (no safe-area
+       inset) the wordmark sits ~5px from the top of the screen, and a hat
+       perched any higher is cut off by the screen edge. */
+    width: .82em;
+    left: -.4em;
+    top: -.2em;
+    transform: rotate(-22deg);
+    transform-origin: 70% 80%;
+    filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .35));
+}
+/* Drops on after the wordmark finishes drawing in (that ends ~1s in). */
+@media (prefers-reduced-motion: no-preference) {
+    .brand-hat { animation: cc-hat-drop .5s cubic-bezier(.3, 1.5, .5, 1) .9s both; }
+}
+@keyframes cc-hat-drop {
+    from { transform: translateY(-.6em) rotate(-40deg); opacity: 0; }
+}
+
+/* The snow (public/holiday.js). Falling flakes paint on one fixed canvas over
+   the navbar (50) and tab bar (55) but under every sheet, drawer and popup
+   (1100+). Each pile is its own small canvas in <body> — not inside its card,
+   where an overflow:hidden card (the My Team matchup tile's shimmer) would
+   clip it. Card piles sit at 30: under every sticky bar (the Scores week strip
+   and filters are 40/41, team-page tabs 41, navbar 50, tab bar 55), so a card
+   scrolling behind one takes its snow with it. The tab bar's own drift is 53:
+   just under the phone More menu (54), which opens from the bar's top edge. */
+.cc-snow-sky { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.cc-snow-pile { position: absolute; z-index: 30; pointer-events: none; }
+.cc-snow-pile.fixed { position: fixed; z-index: 53; }
+/* Pages fade their cards in (cc-stagger-in, .4s); the drift follows rather
+   than appearing over an empty space first. */
+.cc-snow-pile { animation: cc-snow-in .5s ease-out .35s both; }
+@keyframes cc-snow-in { from { opacity: 0; } }

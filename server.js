@@ -14,6 +14,7 @@ const requireAuthOrToken = require('./modules/require-auth');
 const requireCommissioner = require('./modules/require-commissioner');
 const requireAdmin = require('./modules/require-admin');
 const devRole = require('./modules/dev-role');
+const holiday = require('./modules/holiday');
 const identityGuard = require('./modules/identity-guard');
 const inviteBindMod = require('./modules/invite-bind');
 const { inviteBind, COOKIE: INVITE_COOKIE, COOKIE_MAX_AGE_MS: INVITE_COOKIE_MAX_AGE } = inviteBindMod;
@@ -95,6 +96,7 @@ app.use((req, res, next) => {
     res.locals.devMode = devRole.DEV;
     res.locals.canSpoof = devRole.DEV && devRole.isRealAdmin(req);
     res.locals.spoof = devRole.readSpoof(req); // {roles, league} | null, for the dev widget
+    res.locals.holiday = holiday.isHolidaySeason(); // Christmas snow + hat, Dec 15 – Jan 1 CT
     next();
 });
 
