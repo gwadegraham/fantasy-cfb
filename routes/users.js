@@ -26,7 +26,8 @@ const { hasScoredGames } = require('../modules/season-status');
 const inviteToken = require('../modules/invite-token');
 const leagueCatalog = require('../modules/league-catalog');
 const { selectedLeague, seasonFor } = require('../modules/league-selection');
-const { captainLockMs, captainFocusWeek } = require('../modules/captain');
+const { captainLockMs, captainFocusWeek, autoCaptainTeamId } = require('../modules/captain');
+const captainEv = require('../modules/captain-ev');
 const captainWeeks = require('../modules/captain-weeks');
 const { findPoll } = require('../modules/scoring-detectors');
 const { sanitizeSubscription, sanitizePrefs, MAX_SUBSCRIPTIONS } = require('../modules/push-subscription');
@@ -419,7 +420,29 @@ router.get('/me/captain', async (req, res) => {
         const focus = captainFocusWeek(games, teamIds, Date.now(), CAPTAIN_WEEK_GRACE_MS, offWeeks);
         if (!focus) return res.json(none);
 
-        const pick = ((season.captains || []).find(c => Number(c.week) === focus.week) || {}).teamId;
+        // The manager's own pick and the frozen default kept apart, so a
+        // default never reads as a choice they made (modules/captain-ev.js).
+        const parts = captainEv.pickParts(season.captains, focus.week);
+        const pick = parts.picked;
+
+        // What Captaining each team is worth this week, and the best bet.
+        // Best-effort: the picker works without the numbers.
+        let ev = { options: [], best: null };
+        // A locked week's numbers would change nothing: skip the reads.
+        if (Date.now() < focus.first) try {
+            ev = await captainEv.captainOptions({ league: user.league, season: seasonYear, teamIds, week: focus.week });
+        } catch (e) {
+            console.error('captain options:', e && e.message);
+        }
+        const optionBy = new Map(ev.options.map(o => [o.teamId, o]));
+        // The team doubled without a pick: frozen, else the season's rule as
+        // it stands now — the best bet from 2027, the best average before.
+        // Sent even while they have a pick, so clearing it can name the
+        // default again without a reload.
+        const prior = (season.weeklyScore || []).filter(w => Number(w.week) < focus.week);
+        const autoTeamId = parts.frozenAuto != null ? parts.frozenAuto
+            : captainEv.evDefault(seasonYear) ? ev.best
+            : autoCaptainTeamId(season.teams, prior);
 
         // Each rostered team's slate for the focus week, so the picker can show
         // who they play and when — and mark the teams playing TWICE. CFBD has no
@@ -447,14 +470,19 @@ router.get('/me/captain', async (req, res) => {
         ((poll && poll.ranks) || []).forEach(r => { if (r && r.school) rankByName[r.school] = r.rank; });
         const slate = teamIds.map(tid => ({
             teamId: tid,
+            expected: optionBy.has(tid) ? captainEv.r1(optionBy.get(tid).expected) : null,
             games: weekGames
                 .filter(g => Number(g.homeId) === tid || Number(g.awayId) === tid)
                 .map(g => {
                     const isHome = Number(g.homeId) === tid;
                     const oppId = isHome ? g.awayId : g.homeId;
                     const oppName = isHome ? g.awayTeam : g.homeTeam;
+                    const o = optionBy.has(tid) ? optionBy.get(tid).games.find(x => x.gameId === g.id) : null;
                     return {
                         gameId: g.id,
+                        // As Captain: the extra points a win pays, and the chance of it.
+                        winValue: o ? captainEv.r1(o.winValue) : null,
+                        winProb: o ? Math.round(o.winProb * 100) / 100 : null,
                         opp: abbrById[oppId] || oppName || '',
                         oppRank: rankByName[oppName] || null,
                         ha: isHome ? 'vs' : '@',
@@ -468,6 +496,8 @@ router.get('/me/captain', async (req, res) => {
             week: focus.week,
             lockAt: new Date(focus.first).toISOString(),
             teamId: pick != null ? Number(pick) : null,
+            autoTeamId: autoTeamId != null ? Number(autoTeamId) : null,
+            bestTeamId: ev.best,
             locked: Date.now() >= focus.first,
             slate
         });
@@ -572,7 +602,9 @@ router.patch('/me/captain', async (req, res) => {
         if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
             return res.status(400).json({ message: 'No Captain this week.' });
         }
-        const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;
+        // The manager's own pick: a frozen default is not one, and an audit
+        // row saying "(was X)" about it would misreport what they chose.
+        const prevTeamId = captainEv.pickParts(season.captains, week).picked;
 
         // Lock: the manager's earliest team of the week has kicked off.
         const weekGames = (await captainGamesQuery(seasonYear, teamIds)).filter(g => Number(g.week) === week);
@@ -595,7 +627,10 @@ router.patch('/me/captain', async (req, res) => {
         }
 
         if (!Array.isArray(season.captains)) season.captains = [];
-        season.captains = season.captains.filter(c => Number(c.week) !== week);   // drop any existing pick for the week
+        // A pick replaces whatever the week holds, a frozen default included.
+        // Clearing removes only the manager's own pick: the default stays,
+        // so the week still has the Captain the picker names.
+        season.captains = season.captains.filter(c => Number(c.week) !== week || (teamId == null && c.auto));
         if (teamId != null) season.captains.push({ week, teamId });
         await franchiseRepo.saveBoth(ctx);
         // After the save: an audit row for a write that never landed is worse
@@ -712,7 +747,9 @@ router.patch('/:id/captain', async (req, res) => {
         if (teamId != null && (await captainWeeks.captainOffWeeksForLeague(franchise.league, seasonYear)).has(week)) {
             return res.status(400).json({ message: 'No Captain this week.' });
         }
-        const prevTeamId = ((season.captains || []).find(c => Number(c.week) === week) || {}).teamId;
+        // The manager's own pick: a frozen default is not one, and an audit
+        // row saying "(was X)" about it would misreport what they chose.
+        const prevTeamId = captainEv.pickParts(season.captains, week).picked;
         if (!Array.isArray(season.captains)) season.captains = [];
         season.captains = season.captains.filter(c => Number(c.week) !== week);
         if (teamId != null) season.captains.push({ week, teamId });
