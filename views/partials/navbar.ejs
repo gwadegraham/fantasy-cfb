@@ -25,6 +25,12 @@
      its week's doc (else the newest), committee over AP. Used by the team page,
      Standings and My Team. -->
 <script src="/poll-pick.js"></script>
+<% if (typeof holiday !== 'undefined' && holiday) { %>
+<!-- Christmas (modules/holiday.js decides when): the wordmark's Santa hat and
+     the accumulating snow. Deferred: snow is decoration and waits for the page. -->
+<link rel="stylesheet" href="/holiday.css">
+<script src="/holiday.js" defer></script>
+<% } %>
 <!-- Shared season lookup (ccSeasonOf): a manager's entry for an EXPLICIT season.
      Loaded before the scripts that read rosters and weekly scores, since index 0
      of a full seasons array is the oldest season, not the current one. -->
@@ -99,6 +105,18 @@
         <div class="brand-title">
             <div class="brand-campus">CAMPUS</div>
             <div class="brand-clash">Clash</div>
+            <%# Christmas (modules/holiday.js). An <svg>, not a <div>: every
+                `.brand-title > div` gets the draw-in clip-path, which would crop
+                a hat that pokes out past the letters. %>
+            <% if (typeof holiday !== 'undefined' && holiday) { %>
+            <svg class="brand-hat" viewBox="0 0 48 40" aria-hidden="true" focusable="false">
+                <path d="M6 30 C9 17 17 6 30 5 C38 4.5 43 9 43 16 C40 13 35 12.5 32 15 C30 20 30.5 25 32 30 Z" fill="#d6312f"/>
+                <path d="M32 15 C30 20 30.5 25 32 30 L26 30 C25 24 26.5 18 32 15 Z" fill="#a8211f"/>
+                <path d="M3 30.5 C3 27 6 26 8 27 C9.5 25 13 25 14.5 26.8 C16.5 25 20 25 21.5 27 C23.5 25.2 27 25.4 28.5 27.2 C31 26 34 27.5 34 30.5 C34 33.5 31 34.6 28.8 33.4 C27 35 23.6 35 22 33.6 C20 35.2 16.6 35.2 15 33.6 C13 35 9.6 35 8.2 33.4 C6 34.8 3 33.6 3 30.5 Z" fill="#f4f6fb"/>
+                <circle cx="43" cy="17.5" r="5" fill="#f4f6fb"/>
+                <circle cx="41.6" cy="16" r="1.6" fill="#fff" opacity=".9"/>
+            </svg>
+            <% } %>
         </div>
     </a>
     <!-- Phone-only search trigger, in the slot the hamburger vacates at <=767px.
