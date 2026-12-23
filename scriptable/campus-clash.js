@@ -9,7 +9,8 @@ const KEY = "__KEY__";
 // The medium size adds the games after that on the right.
 
 const HOUR = 60 * 60 * 1000;
-const COLOR = { bg: "#101322", text: "#f4f6fb", muted: "#a4a9c2", live: "#22c37a", alert: "#e0b341" };
+const COLOR = { bg: "#101322", text: "#f4f6fb", muted: "#a4a9c2", live: "#22c37a", alert: "#e0b341",
+  basketball: "#f0833f", football: "#ed5858" };
 
 const fm = FileManager.local();
 const saved = fm.joinPath(fm.documentsDirectory(), "campus-clash-widget.json");
@@ -137,6 +138,34 @@ async function drawLogo(ctx, team, x, y, size) {
   ctx.drawImageInRect(image, new Rect(x + (size - w) / 2, y + (size - h) / 2, w, h));
 }
 
+// A small outlined ball saying which sport a game is, drawn on a 24-point grid.
+function drawBall(ctx, sport, x, y, size) {
+  const k = size / 24, path = new Path();
+  // The football is tilted; the basketball's seams are not.
+  const turn = sport === "basketball" ? 0 : -35 * Math.PI / 180;
+  const pt = (a, b) => new Point(x + k * (12 + (a - 12) * Math.cos(turn) - (b - 12) * Math.sin(turn)),
+    y + k * (12 + (a - 12) * Math.sin(turn) + (b - 12) * Math.cos(turn)));
+  const line = (a, b, c, d) => { path.move(pt(a, b)); path.addLine(pt(c, d)); };
+  const curve = (a, b, c, d, e, f, g, h) => { path.move(pt(a, b)); path.addCurve(pt(g, h), pt(c, d), pt(e, f)); };
+  if (sport === "basketball") {
+    path.addEllipse(new Rect(x + 2 * k, y + 2 * k, 20 * k, 20 * k));
+    line(12, 2, 12, 22);
+    line(2, 12, 22, 12);
+    curve(5, 5, 9.5, 9, 9.5, 15, 5, 19);
+    curve(19, 5, 14.5, 9, 14.5, 15, 19, 19);
+  } else {
+    curve(1, 12, 5, 4.5, 19, 4.5, 23, 12);
+    curve(1, 12, 5, 19.5, 19, 19.5, 23, 12);
+    line(8, 12, 16, 12);
+    line(10, 10.2, 10, 13.8);
+    line(14, 10.2, 14, 13.8);
+  }
+  ctx.addPath(path);
+  ctx.setStrokeColor(new Color(COLOR[sport]));
+  ctx.setLineWidth(2 * k);
+  ctx.strokePath();
+}
+
 function canvas(w, h) {
   const ctx = new DrawContext();
   ctx.size = new Size(w, h);
@@ -152,6 +181,8 @@ const twoLines = (ctx, w, h, a, b, color) => {
 };
 
 const COUNT_HEIGHT = 20;
+// Someone in one sport only does not need telling which it is.
+const bothSports = (data) => new Set(data.leagues.map(l => l.sport)).size > 1;
 const scored = (g) => g.mine.points != null && g.opponent.points != null;
 
 // What the main panel counts down to, within a day. Further off, it names the day.
@@ -163,6 +194,7 @@ function countdown(pick, n) {
 
 async function drawMain(pick, n, data, w, h, counting) {
   const ctx = canvas(w, counting ? h - COUNT_HEIGHT : h), g = pick.game;
+  const corner = (sport) => { if (bothSports(data)) drawBall(ctx, sport, w - 20, 0, 20); };
   if (pick.kind === "captain") {
     // An empty spot where the Captain's logo would be.
     const r = 30;
@@ -175,9 +207,8 @@ async function drawMain(pick, n, data, w, h, counting) {
       ctx.addPath(p);
       ctx.strokePath();
     }
-    const both = new Set(data.leagues.map(l => l.sport)).size > 1;
-    const sport = n.captain.sport === "basketball" ? "hoops " : "football ";
-    twoLines(ctx, w, h, both ? "No " + sport + "Captain" : "No Captain yet", counting ? null : "Locks " + when(n.captain.lockAt), COLOR.alert);
+    corner(n.captain.sport);
+    twoLines(ctx, w, h, "No Captain yet", counting ? null : "Locks " + when(n.captain.lockAt), COLOR.alert);
   } else if (pick.kind === "live") {
     const size = Math.min(60, (w - 16) / 2), left = size / 2 + 2, right = w - left;
     await drawLogo(ctx, g.mine, left - size / 2, 0, size);
@@ -188,9 +219,14 @@ async function drawMain(pick, n, data, w, h, counting) {
         color: behind ? COLOR.muted : COLOR.text, max: size, align: "middle" });
     });
     // Scores wait for iOS to refresh the widget, so say when this one is from.
-    write(ctx, period(g) + ", " + clock(data.at), w / 2, h - 5, { size: 13, weight: 400, color: COLOR.live, max: w, align: "middle" });
+    // The logos fill the corner, so the ball goes beside this line.
+    const text = period(g) + ", " + clock(data.at), ball = bothSports(data) ? 19 : 0;
+    const wide = Math.min(widthOf(text, 13, 400), w - ball), x = (w - wide - ball) / 2;
+    if (ball) drawBall(ctx, g.sport, x, h - 17, 14);
+    write(ctx, text, x + ball, h - 5, { size: 13, weight: 400, color: COLOR.live, max: w - ball });
   } else if (pick.kind === "next") {
     await drawLogo(ctx, g.mine, 0, 0, Math.min(72, h - 58));
+    corner(g.sport);
     const line = (k) => g.mine[k] + (g.at ? " at " : " vs ") + g.opponent[k];
     twoLines(ctx, w, h, widthOf(line("name"), 12, 600) > w ? line("short") : line("name"),
       counting ? null : when(g.startDate, g.startTimeTbd), COLOR.muted);
@@ -200,15 +236,16 @@ async function drawMain(pick, n, data, w, h, counting) {
   return ctx.getImage();
 }
 
-async function drawList(games, w, h) {
+async function drawList(games, w, h, balls) {
   const ctx = canvas(w, h), size = Math.min(38, (h - 16) / 3), step = (h - size) / 2;
   for (let i = 0; i < Math.min(3, games.length); i++) {
     const g = games[i], y = i * step;
     await drawLogo(ctx, g.mine, 0, y, size);
+    if (balls) drawBall(ctx, g.sport, size + 7, y + size / 2 - 7, 14);
     const today = dayOf(g) === "Today";
     const text = g.live ? (scored(g) ? g.mine.points + "–" + g.opponent.points : "Live")
       : today ? (g.startTimeTbd ? "TBD" : clock(g.startDate)) : dayOf(g);
-    write(ctx, text, w, y + size / 2 + 6, { size: 17, weight: 600, max: w - size - 10, align: "end",
+    write(ctx, text, w, y + size / 2 + 6, { size: 17, weight: 600, max: w - size - (balls ? 27 : 10), align: "end",
       color: g.live ? COLOR.live : today ? COLOR.text : COLOR.muted });
   }
   return ctx.getImage();
@@ -277,7 +314,7 @@ async function build(data, medium) {
   if (c) w.refreshAfterDate = new Date(Math.min(now + 15 * 60 * 1000, new Date(c.to).getTime()));
 
   if (!medium) {
-    if (pick.kind === "today") show(w, await drawList(pick.rest, main, h), main, h);
+    if (pick.kind === "today") show(w, await drawList(pick.rest, main, h, bothSports(data)), main, h);
     else await showMain(w, pick, n, data, main, h);
     return w;
   }
@@ -286,7 +323,7 @@ async function build(data, medium) {
   await showMain(row, pick, n, data, main, h);
   const rest = size.wide - 32 - main - 28;
   row.addSpacer(28);
-  show(row, await drawList(pick.rest, rest, h), rest, h);
+  show(row, await drawList(pick.rest, rest, h, bothSports(data)), rest, h);
   return w;
 }
 

@@ -281,7 +281,7 @@ describe('the Scriptable script', () => {
         }
         class Path {
             move(p) { track(p); } addLine(p) { track(p); } addQuadCurve(p, c) { track(p, c); }
-            addCurve(p, a, b) { track(p, a, b); } closeSubpath() {}
+            addCurve(p, a, b) { track(p, a, b); } closeSubpath() {} addEllipse() {}
         }
         class DrawContext {
             addPath() {} fillPath() {} strokePath() { sent.dashes = (sent.dashes || 0) + 1; }
@@ -300,10 +300,12 @@ describe('the Scriptable script', () => {
                 writeString: (p, t) => { files[p] = t; }, writeImage: (p, i) => { files[p] = i; } }) },
             config: { runsInWidget: true, widgetFamily: family },
             Script: { setWidget: w => { sent.widget = w; }, complete() {} },
+            ball: (sport) => { (sent.balls = sent.balls || []).push(sport); },
             noted: (text, o) => { lines.push(String(text)); colors[text] = o.color; }
         };
         const script = phoneWidget.scriptFor('https://example.test/', 'k.k')
-            .replace('function write(ctx, text, x, y, o) {', '$& noted(text, o);');
+            .replace('function write(ctx, text, x, y, o) {', '$& noted(text, o);')
+            .replace('function drawBall(ctx, sport, x, y, size) {', '$& ball(sport);');
         const AsyncFunction = (async () => {}).constructor;
         await new AsyncFunction(...Object.keys(env), script)(...Object.values(env));
         return { lines, colors, points, images, sent, files };
@@ -330,18 +332,18 @@ describe('the Scriptable script', () => {
 
     it('puts a Captain locking today ahead of a live game, and opens the picker', async () => {
         const { lines, sent } = await run({ body: data({ captain: captain(3.25), games: [live()] }) });
-        expect(lines).toEqual(['No hoops Captain', 'Locks in']);
+        expect(lines).toEqual(['No Captain yet', 'Locks in']);
         expect(sent).toMatchObject({ countTo: later(3.25), ticking: true });
-        expect(sent.dashes).toBe(16);
+        expect(sent.dashes).toBe(16 + 1);   // the circle, and the ball
         expect(sent.widget.url).toBe('https://example.test/userHome?user=1&league=h#captain');
-        expect((await run({ body: data({ captain: captain(3.25) }, ['basketball']) })).lines[0]).toBe('No Captain yet');
+        expect(sent.balls).toEqual(['basketball']);
     });
 
     it('puts a live game ahead of a Captain locking days away, but not the next game', async () => {
         const far = captain(50.25);
         expect((await run({ body: data({ captain: far, games: [live()] }) })).lines).toEqual(['41', '38', '2nd half, 3:45 PM']);
         const { lines, sent } = await run({ body: data({ captain: far, games: [game('Kansas', 'Duke')] }) });
-        expect(lines).toEqual(['No hoops Captain', 'Locks Thu 6:00 PM']);
+        expect(lines).toEqual(['No Captain yet', 'Locks Thu 6:00 PM']);
         expect(sent.countTo).toBeUndefined();
     });
 
@@ -385,6 +387,16 @@ describe('the Scriptable script', () => {
         expect(sent.widget.url).toBe('https://example.test/hoops/game/9');
     });
 
+    it('marks each game with its sport, only for someone who plays both', async () => {
+        const games = [game('Kansas', 'Duke'), game('Texas', 'Iowa', { sport: 'football' })];
+        expect((await run({ body: data({ games }), family: 'medium' })).sent.balls).toEqual(['basketball', 'football']);
+        const { sent, points } = await run({ body: data({ games: [live({ sport: 'football' })] }) });
+        expect(sent.balls).toEqual(['football']);
+        expect(points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+        expect((await run({ body: data({ captain: captain(1), games: games.slice(0, 1) }, ['basketball']), family: 'medium' })).sent.balls).toBeUndefined();
+        expect((await run({ body: data({ games: [live()] }, ['basketball']) })).sent.balls).toBeUndefined();
+    });
+
     it('asks for a refresh when the countdown ends, before it can count up', async () => {
         const at = async (h) => (await run({ body: data({ captain: captain(h) }) })).sent.widget.refreshAfterDate.getTime() - NOW;
         expect(await at(0.1)).toBe(0.1 * HOUR);
@@ -408,7 +420,7 @@ describe('the Scriptable script', () => {
     it('offline, drops what has since passed', async () => {
         const { files } = await run({ body: data({ captain: captain(1), games: [live(), game('Auburn', 'LSU', { startDate: later(2) }), game('Texas', 'Iowa', { startDate: later(30) })] }) });
         jest.setSystemTime(NOW + 0.5 * HOUR);
-        expect((await run({ fail: true, files })).lines[0]).toBe('No hoops Captain');
+        expect((await run({ fail: true, files })).lines[0]).toBe('No Captain yet');
         jest.setSystemTime(NOW + 1.5 * HOUR);
         expect((await run({ fail: true, files })).lines).toEqual(['41', '38', '2nd half, 3:45 PM']);
         jest.setSystemTime(NOW + 4 * HOUR);
