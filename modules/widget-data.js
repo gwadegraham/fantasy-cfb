@@ -1,5 +1,10 @@
-// What the phone widget shows: for each league a person plays in this season,
-// their rank, their points and their next game. Read-only, stored data only.
+// What the phone widget shows. Read-only, stored data only.
+//
+//   now      what needs the person: a Captain not picked yet, and their teams'
+//            games, live first (modules/widget-now.js)
+//   leagues  rank, points and next game per league. The first version of the
+//            script draws this, and phones keep an old script until its owner
+//            pastes a new one, so it has to stay.
 //
 // Totals follow Standings: the stored season total, or in a head-to-head league
 // the weekly rows plus the bonus decided live (computeH2HAwards, the function
@@ -20,6 +25,7 @@ const hoopsH2H = require('./hoops-h2h');
 const { engagementForSeason } = require('./scoring-defaults');
 const { isDead, rosterIds } = require('./hoops-scoring-pass');
 const { MAX_GAME_MS } = require('./game-window');
+const { captainNeeded, nowGames } = require('./widget-now');
 const { competitionRanks } = require('../public/league-rank.js');
 const { seasonOf } = require('../public/season-of.js');
 
@@ -30,19 +36,23 @@ const LOOKBACK_MS = Math.max(MAX_GAME_MS, DAY_MS);
 
 const round = (v) => Math.round((v || 0) * 10) / 10;
 
-// The roster's game that is on now, else the soonest still to start, else null.
+// The roster's games that are on now, then those still to start, soonest first.
 // `games` are { startDate, startTimeTbd, state, homeId, homeTeam, awayId, awayTeam }.
-function pickNext(games, ids, nowMs) {
+function openGames(games, ids, nowMs) {
     const mine = new Set(ids.map(Number));
     const start = (g) => new Date(g.startDate).getTime();
-    const open = (games || []).filter(g => {
+    return (games || []).filter(g => {
         if (!mine.has(Number(g.homeId)) && !mine.has(Number(g.awayId))) return false;
         if (g.state === 'live') return true;
         if (g.state !== 'pre' || !Number.isFinite(start(g))) return false;
         return start(g) >= nowMs || (!!g.startTimeTbd && nowMs - start(g) < DAY_MS);
     }).sort((a, b) => (b.state === 'live') - (a.state === 'live') || start(a) - start(b));
-    const g = open[0];
+}
+
+function pickNext(games, ids, nowMs) {
+    const g = openGames(games, ids, nowMs)[0];
     if (!g) return null;
+    const mine = new Set(ids.map(Number));
     const home = mine.has(Number(g.homeId));
     return {
         team: home ? g.homeTeam : g.awayTeam,
@@ -61,7 +71,7 @@ async function gamesFor(sport, season, ids, nowMs) {
         const rows = await HoopsGame.find({
             season, startDate: { $gte: from },
             $or: [{ homeTeamId: { $in: ids } }, { awayTeamId: { $in: ids } }]
-        }, { startDate: 1, startTimeTbd: 1, status: 1, neutralSite: 1, homePoints: 1, awayPoints: 1,
+        }, { id: 1, startDate: 1, startTimeTbd: 1, status: 1, neutralSite: 1, homePoints: 1, awayPoints: 1, period: 1,
             homeTeamId: 1, homeTeam: 1, awayTeamId: 1, awayTeam: 1 }).lean();
         return rows.filter(g => !isDead(g)).map(g => Object.assign(g, {
             homeId: g.homeTeamId, awayId: g.awayTeamId, state: hoopsState(g, nowMs)
@@ -71,7 +81,7 @@ async function gamesFor(sport, season, ids, nowMs) {
     const rows = await Game.find({
         season, startDate: { $gte: from.toISOString() },
         $or: [{ homeId: { $in: ids } }, { awayId: { $in: ids } }]
-    }, { startDate: 1, startTimeTbd: 1, completed: 1, neutralSite: 1,
+    }, { id: 1, startDate: 1, startTimeTbd: 1, completed: 1, neutralSite: 1, homePoints: 1, awayPoints: 1, period: 1,
         homeId: 1, homeTeam: 1, awayId: 1, awayTeam: 1 }).lean();
     return rows.map(g => Object.assign(g, { state: footballState(g, nowMs) }));
 }
@@ -131,15 +141,18 @@ async function leagueRow(accountId, league, name, nowMs) {
     // Before anyone scores, everybody is tied for first: that is not a rank.
     const started = managers.some(m => m.total !== 0);
     const place = started ? competitionRanks(managers, m => m.total)[idx] : null;
-    return {
+    const games = await gamesFor(sport, season, me.ids, nowMs);
+    const row = {
         league: name || league,
         sport,
         rank: place ? place.rank : null,
         tie: !!(place && place.tie),
         of: managers.length,
         points: me.total,
-        next: pickNext(await gamesFor(sport, season, me.ids, nowMs), me.ids, nowMs)
+        next: pickNext(games, me.ids, nowMs)
     };
+    return { row, sport, season, ids: me.ids, open: openGames(games, me.ids, nowMs),
+        captain: eng.captainEnabled ? await captainNeeded({ accountId, league, sport, season, nowMs }) : null };
 }
 
 async function widgetData(accountId, nowMs = Date.now()) {
@@ -150,8 +163,14 @@ async function widgetData(accountId, nowMs = Date.now()) {
     // Only leagues played THIS season, each in its own sport's season.
     const current = held.filter(f => seasonOf(f, seasons.seasonForLeague(f.league)));
     const rows = await Promise.all(current.map(f => leagueRow(accountId, f.league, nameOf.get(f.league), nowMs)));
+    const found = rows.filter(Boolean);
     return {
-        leagues: rows.filter(Boolean)
+        now: {
+            captain: found.map(f => f.captain).filter(Boolean)
+                .sort((a, b) => a.lockAt.localeCompare(b.lockAt))[0] || null,
+            games: await nowGames(found)
+        },
+        leagues: found.map(f => f.row)
             .sort((a, b) => a.sport.localeCompare(b.sport) || a.league.localeCompare(b.league))
     };
 }

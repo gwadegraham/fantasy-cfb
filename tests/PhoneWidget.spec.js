@@ -118,7 +118,7 @@ describe('GET /widget/data', () => {
         expect((await get('nope.nope')).status).toBe(401);
     });
 
-    it('returns only my rank, points and next game, one row per league', async () => {
+    it('still gives the first script my rank, points and next game, one row per league', async () => {
         const game = (o) => ({ season: 2026, week: 17, seasonType: 'postseason', startTimeTbd: false, neutralSite: true,
             conferenceGame: false, homeId: 1, homeTeam: 'Texas', awayId: 7, awayTeam: 'Iowa', ...o });
         await Game.create([
@@ -185,6 +185,63 @@ describe('GET /widget/data', () => {
         expect(row.of).toBe(2);
     });
 
+    describe('now', () => {
+        const nowFor = async () => (await get(widgetToken.sign(me._id, SECRET))).body.now;
+        const football = (o) => ({ season: 2026, week: 5, seasonType: 'regular', startTimeTbd: false, neutralSite: false, conferenceGame: false,
+            homeId: 7, homeTeam: 'Iowa', awayId: 1, awayTeam: 'Texas', completed: false, ...o });
+        const hoop = (o) => ({ season: 2027, week: 5, seasonType: 'regular', homeTeamId: 1, homeTeam: 'Kansas', awayTeamId: 8, awayTeam: 'Duke', status: 'scheduled', ...o });
+        const captainOn = (league, season) => ScoringConfig.create({ league, model: league === 'hoops-league' ? 'hoops' : 'graham',
+            engagementBySeason: { [season]: { captainEnabled: true } } });
+        const pick = (league, captains) => Franchise.updateOne({ accountId: me._id, league }, { $set: { 'seasons.$[s].captains': captains } },
+            { arrayFilters: [{ 's.season': { $in: [2026, 2027] } }] });
+
+        it('lists games live first, from my side, with scores and logos', async () => {
+            await HoopsTeam.create([1, 8].map(id => ({ id, season: 2027, school: 'S' + id, mascot: 'M', abbreviation: 'H' + id, conference: 'C',
+                color: '#000000', logos: ['http://l.test/500/' + id + '.png', 'http://l.test/500-dark/' + id + '.png'] })));
+            await Game.create(football({ id: 1, startDate: inHours(-1).toISOString(), homePoints: 3, awayPoints: 10, period: 2 }));
+            // Same id as the football game: ids repeat across the two sports.
+            await HoopsGame.create([hoop({ id: 1, startDate: inHours(2) }), hoop({ id: 2, startDate: inHours(-30), status: 'final', homePoints: 1, awayPoints: 2 })]);
+            const { games } = await nowFor();
+            expect(games).toHaveLength(2);
+            expect(games[0]).toMatchObject({ sport: 'football', path: '/game/1', live: true, period: 2, at: true,
+                mine: { name: 'Texas', short: 'Texas', logo: null, points: 10 }, opponent: { name: 'Iowa', points: 3 } });
+            expect(games[1]).toMatchObject({ sport: 'basketball', path: '/hoops/game/1', live: false, period: null, at: false,
+                mine: { name: 'Kansas', short: 'H1', logo: 'https://l.test/500-dark/1.png' }, opponent: { short: 'H8' } });
+        });
+
+        it("puts a day's timed games ahead of one with no time yet", async () => {
+            jest.useFakeTimers({ now: Date.parse('2026-12-22T17:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+            try {
+                await HoopsGame.create([
+                    hoop({ id: 1, startDate: '2026-12-22T05:00:00Z', startTimeTbd: true }),
+                    hoop({ id: 2, startDate: '2026-12-23T01:00:00Z' }),
+                    hoop({ id: 3, startDate: '2026-12-23T18:00:00Z' })
+                ]);
+                expect((await nowFor()).games.map(g => g.path)).toEqual(['/hoops/game/2', '/hoops/game/1', '/hoops/game/3']);
+            } finally { jest.useRealTimers(); }
+        });
+
+        it.each([['graham-league', 2026, 'football'], ['hoops-league', 2027, 'basketball']])(
+            'asks for a Captain only when it can still be picked: %s', async (league, season, sport) => {
+                const tip = inHours(20);
+                if (sport === 'football') await Game.create(football({ id: 1, startDate: tip.toISOString() }));
+                else await HoopsGame.create(hoop({ id: 1, startDate: tip }));
+                expect((await nowFor()).captain).toBeNull();          // Captain is off in this league
+                await captainOn(league, season);
+                const asked = { sport, lockAt: tip.toISOString(), path: `/userHome?user=${me._id}&league=${league}#captain` };
+                expect((await nowFor()).captain).toEqual(asked);
+                await pick(league, [{ week: 5, teamId: 1, auto: true }]);
+                expect((await nowFor()).captain).toEqual(asked);      // the app's default is not a pick
+                await pick(league, [{ week: 5, teamId: 1 }]);
+                expect((await nowFor()).captain).toBeNull();
+                await pick(league, []);
+                await (sport === 'football' ? Game : HoopsGame).updateMany({}, { startDate: sport === 'football' ? inHours(-1).toISOString() : inHours(-1) });
+                expect((await nowFor()).captain).toBeNull();          // locked
+                await (sport === 'football' ? Game : HoopsGame).updateMany({}, { startDate: sport === 'football' ? inHours(200).toISOString() : inHours(200) });
+                expect((await nowFor()).captain).toBeNull();          // over a week off
+            });
+    });
+
     it('answers 500, not a crash, when the read fails', async () => {
         jest.spyOn(console, 'error').mockImplementation(() => {});
         expect((await get(widgetToken.sign('not-an-object-id', SECRET))).status).toBe(500);
@@ -200,60 +257,160 @@ describe('GET /widget/data', () => {
     });
 });
 
-// Runs the real script against stand-ins for Scriptable's globals.
+// Runs the real script against stand-ins for Scriptable's globals. The script
+// draws its text as outlines, so the harness also notes what write() was given.
 describe('the Scriptable script', () => {
-    async function run({ status = 200, body = '{}', fail = false, files = {} }) {
-        const lines = [];
-        const sent = {};
+    const point = class { constructor(x, y) { this.x = x; this.y = y; } };
+    async function run({ status = 200, body, fail = false, files = {}, family = 'small', brokenLogos = false }) {
+        const lines = [], colors = {}, points = [], images = [], sent = {};
+        const track = (...ps) => points.push(...ps);
         class Request {
-            constructor(url) { sent.url = url; }
+            constructor(url) { this.url = url; }
             async loadString() {
                 if (fail) throw new Error('offline');
+                sent.url = this.url;
                 sent.headers = this.headers;
                 this.response = { statusCode: status };
-                return body;
+                return JSON.stringify(body);
+            }
+            async loadImage() {
+                if (brokenLogos) throw new Error('no logo');
+                images.push(this.url);
+                return { size: { width: 500, height: 400 } };
             }
         }
+        class Path {
+            move(p) { track(p); } addLine(p) { track(p); } addQuadCurve(p, c) { track(p, c); }
+            addCurve(p, a, b) { track(p, a, b); } closeSubpath() {}
+        }
+        class DrawContext {
+            addPath() {} fillPath() {} strokePath() { sent.dashes = (sent.dashes || 0) + 1; }
+            setFillColor() {} setStrokeColor() {} setLineWidth() {} drawImageInRect() {} getImage() { return {}; }
+        }
         class ListWidget {
-            addText(t) { lines.push(t); return {}; }
-            addSpacer() {}
-            setPadding() {}
+            addImage() { return {}; } addSpacer() {} setPadding() {} layoutHorizontally() {}
+            addStack() { return this; }
         }
         const env = {
-            Request, ListWidget, Color: class {},
-            Font: { boldSystemFont() {}, semiboldSystemFont() {}, systemFont() {} },
-            FileManager: { local: () => ({ joinPath: (a, b) => b, documentsDirectory: () => '',
-                fileExists: p => p in files, readString: p => files[p], writeString: (p, t) => { files[p] = t; } }) },
-            config: { runsInWidget: true },
-            Script: { setWidget: w => { sent.widget = w; }, complete() {} }
+            Request, Path, DrawContext, ListWidget, Point: point, Color: class {}, Size: class {}, Rect: class {},
+            Device: { screenSize: () => ({ width: 393, height: 852 }) },
+            FileManager: { local: () => ({ joinPath: (a, b) => b, documentsDirectory: () => '', cacheDirectory: () => '',
+                fileExists: p => p in files, readString: p => files[p], readImage: p => files[p],
+                writeString: (p, t) => { files[p] = t; }, writeImage: (p, i) => { files[p] = i; } }) },
+            config: { runsInWidget: true, widgetFamily: family },
+            Script: { setWidget: w => { sent.widget = w; }, complete() {} },
+            noted: (text, o) => { lines.push(String(text)); colors[text] = o.color; }
         };
+        const script = phoneWidget.scriptFor('https://example.test/', 'k.k')
+            .replace('function write(ctx, text, x, y, o) {', '$& noted(text, o);');
         const AsyncFunction = (async () => {}).constructor;
-        await new AsyncFunction(...Object.keys(env), phoneWidget.scriptFor('https://example.test/', 'k.k'))(...Object.values(env));
-        return { lines, sent, files };
+        await new AsyncFunction(...Object.keys(env), script)(...Object.values(env));
+        return { lines, colors, points, images, sent, files };
     }
-    const row = (o) => ({ league: 'L', sport: 'football', rank: 2, tie: false, of: 6, points: 50.3, next: null, ...o });
 
-    it('sends the key in a header and draws each league', async () => {
-        const next = { team: 'Kansas', opponent: 'Duke', at: true, live: true, startDate: inHours(-1).toISOString() };
-        const { lines, sent } = await run({ body: JSON.stringify({ leagues: [row({ next }), row({ sport: 'basketball', rank: null })] }) });
+    // 3:45 PM on Tue 22 Dec 2026, wherever the tests run.
+    const NOW = new Date(2026, 11, 22, 15, 45).getTime();
+    beforeEach(() => { jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] }); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    const later = (h) => new Date(NOW + h * HOUR).toISOString();
+    const team = (name, points = null) => ({ name, short: name.slice(0, 4).toUpperCase(), logo: 'https://logos.test/' + name + '.png', points });
+    const game = (mine, opponent, o) => ({ sport: 'basketball', path: '/hoops/game/9', live: false, period: null, startDate: later(1), startTimeTbd: false,
+        at: false, mine: team(mine), opponent: team(opponent), ...o });
+    const live = (o) => game('Kansas', 'Duke', { live: true, period: 2, startDate: later(-1), mine: team('Kansas', 41), opponent: team('Duke', 38), ...o });
+    const captain = (h) => ({ sport: 'basketball', lockAt: later(h), path: '/userHome?user=1&league=h#captain' });
+    const data = (now, sports = ['football', 'basketball']) => ({ now: { captain: null, games: [], ...now }, leagues: sports.map(sport => ({ sport })) });
+
+    it('sends the key in a header, never the address', async () => {
+        const { sent } = await run({ body: data({}) });
         expect(sent.url).toBe('https://example.test/widget/data');
         expect(sent.headers).toEqual({ Authorization: 'Bearer k.k' });
-        expect(sent.widget.url).toBe('https://example.test/standings');
-        expect(lines).toEqual(['🏈 L', '2nd of 6 · 50.3 pts', 'Kansas at Duke · Live now',
-            '🏀 L', 'Not started · 50.3 pts', 'No games scheduled']);
     });
 
-    it('reads a TBD game on its Eastern day', async () => {
-        const next = { team: 'A', opponent: 'B', startTimeTbd: true, startDate: '2099-01-02T05:00:00Z' };
-        const { lines } = await run({ body: JSON.stringify({ leagues: [row({ next, rank: 11, tie: true })] }) });
-        expect(lines).toContain('A vs B · Jan 2 TBD');
-        expect(lines).toContain('T-11th of 6 · 50.3 pts');
+    it('puts a Captain locking today ahead of a live game, and opens the picker', async () => {
+        const { lines, sent } = await run({ body: data({ captain: captain(3.25), games: [live()] }) });
+        expect(lines).toEqual(['No hoops Captain', 'Locks 7:00 PM']);
+        expect(sent.dashes).toBe(16);
+        expect(sent.widget.url).toBe('https://example.test/userHome?user=1&league=h#captain');
+        expect((await run({ body: data({ captain: captain(3.25) }, ['basketball']) })).lines[0]).toBe('No Captain yet');
     });
 
-    it('falls back to the last answer offline, and says when the key has expired', async () => {
-        const { files } = await run({ body: JSON.stringify({ leagues: [row()] }) });
-        expect((await run({ fail: true, files })).lines).toEqual(expect.arrayContaining(['2nd of 6 · 50.3 pts', 'Offline, showing last update']));
-        expect((await run({ fail: true })).lines).toContain("Can't reach the site");
-        expect((await run({ status: 401, files })).lines[1]).toMatch(/Key expired/);
+    it('puts a live game ahead of a Captain locking days away, but not the next game', async () => {
+        const far = captain(50.25);
+        expect((await run({ body: data({ captain: far, games: [live()] }) })).lines).toEqual(['41', '38', '2nd half, 3:45 PM']);
+        expect((await run({ body: data({ captain: far, games: [game('Kansas', 'Duke')] }) })).lines)
+            .toEqual(['No hoops Captain', 'Locks Thu 6:00 PM']);
+    });
+
+    it('grays the side that is behind, and copes with no score yet', async () => {
+        const { colors, sent } = await run({ body: data({ games: [live()] }) });
+        expect(colors['38']).not.toBe(colors['41']);
+        expect(sent.widget.url).toBe('https://example.test/hoops/game/9');
+        const none = live({ mine: team('Kansas'), opponent: team('Duke'), period: null });
+        expect((await run({ body: data({ games: [none] }) })).lines).toEqual(['KANS', 'DUKE', 'Live, 3:45 PM']);
+    });
+
+    it.each([['basketball', 1, '1st half'], ['basketball', 3, 'OT'], ['basketball', 4, '2OT'], ['football', 3, '3rd quarter'], ['football', 5, 'OT']])(
+        'names a %s period %i as %s', async (sport, period, words) => {
+            expect((await run({ body: data({ games: [live({ sport, period })] }) })).lines).toContain(words + ', 3:45 PM');
+        });
+
+    it('shows the next game, by short names when the full ones do not fit', async () => {
+        expect((await run({ body: data({ games: [game('Kansas', 'Duke', { at: true })] }) })).lines).toEqual(['Kansas at Duke', 'Today 4:45 PM']);
+        const long = game('Mississippi State', 'South Carolina', { startDate: later(24 * 10) });
+        expect((await run({ body: data({ games: [long] }) })).lines).toEqual(['MISS vs SOUT', 'Jan 1 3:45 PM']);
+    });
+
+    it('reads a game with no time on its Eastern day', async () => {
+        const tbd = game('Kansas', 'Duke', { startDate: '2099-01-02T05:00:00Z', startTimeTbd: true });
+        expect((await run({ body: data({ games: [tbd] }) })).lines).toEqual(['Kansas vs Duke', 'Jan 2, time TBD']);
+    });
+
+    it('lists the evening on small, and the games after the first on medium', async () => {
+        const games = [game('Kansas', 'Duke', { startDate: later(2.25) }), game('Auburn', 'LSU', { startDate: later(3.75) }), game('Texas', 'Iowa', { startDate: later(48) })];
+        expect((await run({ body: data({ games }) })).lines).toEqual(['6:00 PM', '7:30 PM']);
+        expect((await run({ body: data({ games }), family: 'medium' })).lines).toEqual(['Kansas vs Duke', 'Today 6:00 PM', '7:30 PM', 'Thu']);
+        expect((await run({ body: data({ games: [live(), live()] }), family: 'medium' })).lines).toContain('41–38');
+    });
+
+    it('lists the day on small when none of its games has a time', async () => {
+        const tbd = (a, b) => game(a, b, { startDate: '2026-12-22T05:00:00Z', startTimeTbd: true });
+        const { lines, sent } = await run({ body: data({ games: [tbd('Kansas', 'Duke'), tbd('Auburn', 'LSU')] }) });
+        expect(lines).toEqual(['TBD', 'TBD']);
+        expect(sent.widget.url).toBe('https://example.test/hoops/game/9');
+    });
+
+    it('keeps each logo on the phone, and draws the name when one will not load', async () => {
+        const body = data({ games: [game('Kansas', 'Duke')] });
+        const { files, images } = await run({ body });
+        expect(images).toEqual(['https://logos.test/Kansas.png']);
+        expect((await run({ body, files })).images).toEqual([]);
+        expect((await run({ body, brokenLogos: true })).lines[0]).toBe('KANS');
+    });
+
+    it('draws accented names with no broken points', async () => {
+        const { points } = await run({ body: data({ games: [game('José', 'Hawaiʻi ñ')] }) });
+        expect(points.length).toBeGreaterThan(100);
+        expect(points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+    });
+
+    it('offline, drops what has since passed', async () => {
+        const { files } = await run({ body: data({ captain: captain(1), games: [live(), game('Auburn', 'LSU', { startDate: later(2) }), game('Texas', 'Iowa', { startDate: later(30) })] }) });
+        jest.setSystemTime(NOW + 0.5 * HOUR);
+        expect((await run({ fail: true, files })).lines[0]).toBe('No hoops Captain');
+        jest.setSystemTime(NOW + 1.5 * HOUR);
+        expect((await run({ fail: true, files })).lines).toEqual(['41', '38', '2nd half, 3:45 PM']);
+        jest.setSystemTime(NOW + 4 * HOUR);
+        expect((await run({ fail: true, files })).lines[0]).toBe('Texas vs Iowa');
+    });
+
+    it('says when there is nothing on, no connection, or an old key', async () => {
+        expect((await run({ body: data({}) })).lines[0]).toBe('No games coming up');
+        expect((await run({ fail: true })).lines[0]).toBe("Can't connect");
+        // What the first version of the script saved has no `now` in it.
+        expect((await run({ fail: true, files: { 'campus-clash-widget.json': '{"leagues":[]}' } })).lines[0]).toBe("Can't connect");
+        const expired = await run({ status: 401 });
+        expect(expired.lines[0]).toBe('Key expired');
+        expect(expired.sent.widget.url).toBe('https://example.test/widget');
     });
 });

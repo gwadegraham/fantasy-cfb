@@ -3,8 +3,17 @@
 const SITE = "__SITE__";
 const KEY = "__KEY__";
 
+// Shows the one thing that matters most right now:
+//   1. a Captain not picked, locking within a day   2. a team playing now
+//   3. a Captain not picked, locking later          4. today's games, or the next one
+// The medium size adds the games after that on the right.
+
+const HOUR = 60 * 60 * 1000;
+const COLOR = { bg: "#101322", text: "#f4f6fb", muted: "#a4a9c2", live: "#22c37a", alert: "#e0b341" };
+
 const fm = FileManager.local();
 const saved = fm.joinPath(fm.documentsDirectory(), "campus-clash-widget.json");
+const now = Date.now();
 
 async function load() {
   try {
@@ -12,78 +21,239 @@ async function load() {
     req.headers = { Authorization: "Bearer " + KEY };
     req.timeoutInterval = 15;
     const text = await req.loadString();
-    if (req.response.statusCode === 401) return { expired: true, leagues: [] };
+    if (req.response.statusCode === 401) return { problem: ["Key expired", "campusclash.io/widget"] };
     if (req.response.statusCode !== 200) throw new Error("HTTP " + req.response.statusCode);
-    const data = JSON.parse(text);
-    fm.writeString(saved, text);
+    const data = Object.assign(JSON.parse(text), { at: now });
+    fm.writeString(saved, JSON.stringify(data));
     return data;
   } catch (e) {
-    // No signal, or the site is down: show the last answer, marked as old.
-    if (!fm.fileExists(saved)) return { offline: true, leagues: [] };
-    return Object.assign(JSON.parse(fm.readString(saved)), { offline: true });
+    // No signal, or the site is down: use the last answer.
+    const old = fm.fileExists(saved) ? JSON.parse(fm.readString(saved)) : null;
+    return old && old.now ? old : { problem: ["Can't connect", "Trying again soon"] };
   }
 }
 
-function place(l) {
-  if (l.rank == null) return "Not started";
-  const n = l.rank, v = n % 100;
-  const end = ["th", "st", "nd", "rd"][(v - 20) % 10] || ["th", "st", "nd", "rd"][v] || "th";
-  return (l.tie ? "T-" : "") + n + end + " of " + l.of;
+// ---- what to show ----
+
+// Drops what an old answer can no longer be right about.
+function current(data) {
+  const c = data.now.captain;
+  return {
+    captain: c && new Date(c.lockAt).getTime() > now ? c : null,
+    games: data.now.games.filter(g => g.live ? now - data.at < 3 * HOUR
+      : g.startTimeTbd ? now - new Date(g.startDate) < 24 * HOUR : new Date(g.startDate).getTime() > now)
+  };
 }
 
-function when(g) {
-  if (g.live) return "Live now";
-  const d = new Date(g.startDate);
-  // A game with no time yet is stored as midnight Eastern, so read its day there.
-  const zone = g.startTimeTbd ? { timeZone: "America/New_York" } : {};
-  const soon = d.getTime() - Date.now() < 6 * 24 * 60 * 60 * 1000;
-  const day = d.toLocaleDateString("en-US", Object.assign(
-    soon ? { weekday: "short" } : { month: "short", day: "numeric" }, zone));
-  return day + " " + (g.startTimeTbd ? "TBD"
-    : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+function choose(n, medium) {
+  const lockIn = n.captain ? new Date(n.captain.lockAt).getTime() - now : Infinity;
+  const first = n.games[0];
+  if (n.captain && (lockIn < 24 * HOUR || !(first && first.live))) return { kind: "captain", rest: n.games };
+  if (!first) return { kind: "none", rest: [] };
+  if (first.live) return { kind: "live", game: first, rest: n.games.slice(1) };
+  const today = n.games.filter(g => dayOf(g) === "Today");
+  if (!medium && today.length > 1 && (first.startTimeTbd || new Date(first.startDate) - now > 2 * HOUR)) return { kind: "today", rest: today };
+  return { kind: "next", game: first, rest: n.games.slice(1) };
 }
 
-function line(stack, text, font, color) {
-  const t = stack.addText(text);
-  t.font = font;
-  t.textColor = new Color(color);
-  t.lineLimit = 1;
-  t.minimumScaleFactor = 0.7;
+// ---- dates ----
+
+// A game with no time yet is stored as midnight Eastern, so read its day there.
+const zone = (tbd) => tbd ? { timeZone: "America/New_York" } : {};
+const day = (ms, opts, tbd) => new Date(ms).toLocaleDateString("en-US", Object.assign(opts, zone(tbd)));
+const FULL = () => ({ year: "numeric", month: "numeric", day: "numeric" });
+
+function dayName(iso, tbd) {
+  const ms = new Date(iso).getTime();
+  if (day(ms, FULL(), tbd) === day(now, FULL())) return "Today";
+  return ms - now < 6 * 24 * HOUR ? day(ms, { weekday: "short" }, tbd) : day(ms, { month: "short", day: "numeric" }, tbd);
+}
+const dayOf = (g) => dayName(g.startDate, g.startTimeTbd);
+const clock = (t) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
+const when = (iso, tbd) => dayName(iso, tbd) + (tbd ? ", time TBD" : " " + clock(iso));
+
+function period(g) {
+  const p = g.period, nth = ["", "1st", "2nd", "3rd", "4th"];
+  const last = g.sport === "basketball" ? 2 : 4;
+  if (p == null || p < 1) return "Live";
+  if (p > last) return (p - last > 1 ? p - last : "") + "OT";
+  return nth[p] + (last === 2 ? " half" : " quarter");
 }
 
-function build(data) {
+// ---- drawing: the app's font, as outlines, since iOS lends widgets only its own ----
+
+const FONT = __FONT__;
+
+const letters = (text) => Array.from(String(text).replace(/ʻ/g, "’"))
+  .map(c => FONT[400][c] ? c : c.normalize("NFD")[0]).filter(c => FONT[400][c]);
+const widthOf = (text, size, weight) => letters(text).reduce((sum, c) => sum + FONT[weight][c][0], 0) * size / 1000;
+
+// `x` is the left edge, the middle or the right edge, by `align`; `y` is the
+// baseline. Shrinks to fit `max`, but never under 11 points.
+function write(ctx, text, x, y, o) {
+  const wide = widthOf(text, o.size, o.weight);
+  const size = wide > o.max ? Math.max(11, o.size * o.max / wide) : o.size;
+  let pen = x - widthOf(text, size, o.weight) * ({ middle: 0.5, end: 1 }[o.align] || 0);
+  const path = new Path();
+  for (const c of letters(text)) {
+    const [advance, d] = FONT[o.weight][c];
+    for (const step of d.match(/[A-Z][^A-Z]*/g) || []) {
+      const n = (step.slice(1).match(/-?\d+/g) || []).map(Number);
+      const pt = (i) => new Point(pen + n[i] * size / 1000, y + n[i + 1] * size / 1000);
+      if (step[0] === "M") path.move(pt(0));
+      else if (step[0] === "L") path.addLine(pt(0));
+      else if (step[0] === "Q") path.addQuadCurve(pt(2), pt(0));
+      else if (step[0] === "C") path.addCurve(pt(4), pt(0), pt(2));
+      else path.closeSubpath();
+    }
+    pen += advance * size / 1000;
+  }
+  ctx.addPath(path);
+  ctx.setFillColor(new Color(o.color));
+  ctx.fillPath();
+}
+
+// Team logos are kept on the phone, so a refresh is one small request.
+async function logo(url) {
+  if (!url) return null;
+  const file = fm.joinPath(fm.cacheDirectory(), "campus-clash-" + url.replace(/[^a-z0-9]+/gi, "-"));
+  try {
+    if (fm.fileExists(file)) return fm.readImage(file);
+    const req = new Request(url);
+    req.timeoutInterval = 10;
+    const image = await req.loadImage();
+    fm.writeImage(file, image);
+    return image;
+  } catch (e) { return null; }
+}
+
+async function drawLogo(ctx, team, x, y, size) {
+  const image = await logo(team.logo);
+  if (!image) {
+    return write(ctx, team.short, x + size / 2, y + size / 2 + 5, { size: 15, weight: 600, color: COLOR.text, max: size, align: "middle" });
+  }
+  const k = size / Math.max(image.size.width, image.size.height);
+  const w = image.size.width * k, h = image.size.height * k;
+  ctx.drawImageInRect(image, new Rect(x + (size - w) / 2, y + (size - h) / 2, w, h));
+}
+
+function canvas(w, h) {
+  const ctx = new DrawContext();
+  ctx.size = new Size(w, h);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+  return ctx;
+}
+
+const twoLines = (ctx, w, h, a, b, color) => {
+  write(ctx, a, 0, h - 27, { size: 15, weight: 600, color: COLOR.text, max: w });
+  write(ctx, b, 0, h - 5, { size: 14, weight: 400, color, max: w });
+};
+
+const scored = (g) => g.mine.points != null && g.opponent.points != null;
+
+async function drawMain(pick, n, data, w, h) {
+  const ctx = canvas(w, h), g = pick.game;
+  if (pick.kind === "captain") {
+    // An empty spot where the Captain's logo would be.
+    const r = 30;
+    ctx.setStrokeColor(new Color(COLOR.alert));
+    ctx.setLineWidth(2.5);
+    for (let i = 0; i < 16; i++) {
+      const p = new Path(), at = (t) => new Point(r + 2 + r * Math.cos(t), r + 2 + r * Math.sin(t));
+      const from = i * Math.PI / 8;
+      p.move(at(from)); p.addLine(at(from + 0.1)); p.addLine(at(from + 0.2));
+      ctx.addPath(p);
+      ctx.strokePath();
+    }
+    const both = new Set(data.leagues.map(l => l.sport)).size > 1;
+    const sport = n.captain.sport === "basketball" ? "hoops " : "football ";
+    twoLines(ctx, w, h, both ? "No " + sport + "Captain" : "No Captain yet", "Locks " + when(n.captain.lockAt).replace("Today ", ""), COLOR.alert);
+  } else if (pick.kind === "live") {
+    const size = Math.min(60, (w - 16) / 2), left = size / 2 + 2, right = w - left;
+    await drawLogo(ctx, g.mine, left - size / 2, 0, size);
+    await drawLogo(ctx, g.opponent, right - size / 2, 0, size);
+    [[g.mine, g.opponent, left], [g.opponent, g.mine, right]].forEach(([t, other, x]) => {
+      const behind = scored(g) && t.points < other.points;
+      write(ctx, scored(g) ? t.points : t.short, x, size + 34, { size: scored(g) ? 30 : 15, weight: 600,
+        color: behind ? COLOR.muted : COLOR.text, max: size, align: "middle" });
+    });
+    // Scores wait for iOS to refresh the widget, so say when this one is from.
+    write(ctx, period(g) + ", " + clock(data.at), w / 2, h - 5, { size: 13, weight: 400, color: COLOR.live, max: w, align: "middle" });
+  } else if (pick.kind === "next") {
+    await drawLogo(ctx, g.mine, 0, 0, Math.min(72, h - 58));
+    const line = (k) => g.mine[k] + (g.at ? " at " : " vs ") + g.opponent[k];
+    twoLines(ctx, w, h, widthOf(line("name"), 12, 600) > w ? line("short") : line("name"), when(g.startDate, g.startTimeTbd), COLOR.muted);
+  } else {
+    twoLines(ctx, w, h, "No games coming up", "Check back soon", COLOR.muted);
+  }
+  return ctx.getImage();
+}
+
+async function drawList(games, w, h) {
+  const ctx = canvas(w, h), size = Math.min(38, (h - 16) / 3), step = (h - size) / 2;
+  for (let i = 0; i < Math.min(3, games.length); i++) {
+    const g = games[i], y = i * step;
+    await drawLogo(ctx, g.mine, 0, y, size);
+    const today = dayOf(g) === "Today";
+    const text = g.live ? (scored(g) ? g.mine.points + "–" + g.opponent.points : "Live")
+      : today ? (g.startTimeTbd ? "TBD" : clock(g.startDate)) : dayOf(g);
+    write(ctx, text, w, y + size / 2 + 6, { size: 17, weight: 600, max: w - size - 10, align: "end",
+      color: g.live ? COLOR.live : today ? COLOR.text : COLOR.muted });
+  }
+  return ctx.getImage();
+}
+
+// Apple's widget sizes, in points, by iPhone screen.
+function sizes() {
+  const s = Device.screenSize(), wide = Math.min(s.width, s.height), tall = Math.max(s.width, s.height);
+  if (wide >= 414) return { side: tall < 800 ? 157 : 169, wide: tall < 800 ? 348 : 360 };
+  if (wide >= 390) return { side: 158, wide: 338 };
+  return tall < 800 ? { side: 148, wide: 321 } : { side: 155, wide: 329 };
+}
+
+function show(stack, image, w, h) {
+  const i = stack.addImage(image);
+  i.imageSize = new Size(w, h);
+}
+
+async function build(data, medium) {
   const w = new ListWidget();
-  w.backgroundColor = new Color("#101322");
-  w.setPadding(12, 14, 12, 14);
+  w.backgroundColor = new Color(COLOR.bg);
+  w.setPadding(16, 16, 16, 16);
   w.url = SITE + "/standings";
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  w.refreshAfterDate = new Date(now + 15 * 60 * 1000);
+  const size = sizes(), h = size.side - 32, main = size.side - 32;
 
-  if (!data.leagues.length) {
-    line(w, "Campus Clash", Font.boldSystemFont(14), "#ffffff");
-    w.addSpacer(4);
-    const t = w.addText(data.expired ? "Key expired. Get a new script at campusclash.io/widget"
-      : data.offline ? "Can't reach the site" : "No teams this season");
-    t.font = Font.systemFont(12);
-    t.textColor = new Color("#a4a9c2");
+  if (data.problem) {
+    const ctx = canvas(main, h);
+    twoLines(ctx, main, h, data.problem[0], data.problem[1], COLOR.muted);
+    show(w, ctx.getImage(), main, h);
+    w.url = SITE + "/widget";
     return w;
   }
 
-  data.leagues.forEach((l, i) => {
-    if (i) w.addSpacer(8);
-    line(w, (l.sport === "basketball" ? "🏀 " : "🏈 ") + l.league, Font.semiboldSystemFont(11), "#a4a9c2");
-    line(w, place(l) + " · " + l.points + " pts", Font.boldSystemFont(15), "#ffffff");
-    line(w, l.next
-      ? l.next.team + (l.next.at ? " at " : " vs ") + l.next.opponent + " · " + when(l.next)
-      : "No games scheduled", Font.systemFont(11), l.next && l.next.live ? "#ff8080" : "#a4a9c2");
-  });
-  if (data.offline) {
-    w.addSpacer(4);
-    line(w, "Offline, showing last update", Font.systemFont(9), "#767d9c");
+  const n = current(data), pick = choose(n, medium);
+  const tap = pick.kind === "captain" ? n.captain : pick.game || pick.rest[0];
+  w.url = SITE + (tap ? tap.path : "/scoreboard");
+  if (pick.kind === "live") w.refreshAfterDate = new Date(now + 5 * 60 * 1000);
+
+  const left = pick.kind === "today" ? await drawList(pick.rest, main, h) : await drawMain(pick, n, data, main, h);
+  if (!medium) {
+    show(w, left, main, h);
+    return w;
   }
+  const row = w.addStack();
+  row.layoutHorizontally();
+  show(row, left, main, h);
+  const rest = size.wide - 32 - main - 28;
+  row.addSpacer(28);
+  show(row, await drawList(pick.rest, rest, h), rest, h);
   return w;
 }
 
-const widget = build(await load());
+const medium = config.widgetFamily !== "small";
+const widget = await build(await load(), medium);
 if (config.runsInWidget) Script.setWidget(widget);
 else await widget.presentMedium();
 Script.complete();
