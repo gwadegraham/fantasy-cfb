@@ -2,7 +2,7 @@
 //
 //   GET /widget       signed in: your copy of scriptable/campus-clash.js, with
 //                     a Copy button and the steps
-//   GET /widget/data  the widget itself: rank, points and next game per league
+//   GET /widget/data  the widget itself: what needs you now, and rank per league
 //
 // The key goes in the Authorization header, never the URL, because the host's
 // router logs every URL.
@@ -13,13 +13,17 @@ const widgetToken = require('./widget-token');
 const { widgetData } = require('./widget-data');
 
 const SCRIPT = path.join(__dirname, '..', 'scriptable', 'campus-clash.js');
+// The app's font as letter outlines: iOS gives widgets only its own fonts, so
+// the script draws the letters itself.
+const FONT = path.join(__dirname, '..', 'scriptable', 'poppins.json');
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function scriptFor(site, key) {
     return fs.readFileSync(SCRIPT, 'utf8')
         .replace('__SITE__', () => String(site || '').replace(/\/$/, ''))
-        .replace('__KEY__', () => key);
+        .replace('__KEY__', () => key)
+        .replace('__FONT__', () => fs.readFileSync(FONT, 'utf8').trim());
 }
 
 function page(script) {
@@ -32,16 +36,17 @@ function page(script) {
         + 'button{width:100%;min-height:52px;border:0;border-radius:10px;background:#c93f3f;color:#fff;font-family:inherit;font-size:1.05rem;font-weight:600}'
         + 'textarea{box-sizing:border-box;width:100%;height:120px;margin-top:16px;padding:10px;border:1px solid #2a2e42;border-radius:10px;'
         + 'background:#1a1f33;color:#a4a9c2;font:16px ui-monospace,Menlo,monospace}p{color:#a4a9c2;font-size:.9rem}'
-        + '</style></head><body><main><h1>Put your rank on your home screen</h1><ol>'
+        + '</style></head><body><main><h1>Campus Clash on your home screen</h1><ol>'
         + '<li>Install <a href="https://apps.apple.com/app/scriptable/id1405459188">Scriptable</a> (free).</li>'
         + '<li>Tap <b>Copy script</b> below.</li>'
         + '<li>In Scriptable tap <b>+</b>, paste, tap the title to name it <b>Campus Clash</b>, then tap <b>Done</b>.</li>'
-        + '<li>Hold your home screen, tap <b>Edit</b>, <b>Add Widget</b>, then <b>Scriptable</b>. Pick the medium size.</li>'
+        + '<li>Hold your home screen, tap <b>Edit</b>, <b>Add Widget</b>, then <b>Scriptable</b>. Pick small or medium.</li>'
         + '<li>Hold the new widget, tap <b>Edit Widget</b>, and choose <b>Campus Clash</b> as the script.</li>'
+        + '<li>Already have the widget? Open your old script in Scriptable, delete everything in it, and paste the new one.</li>'
         + '</ol><button id="copy" type="button">Copy script</button>'
         + '<textarea id="script" readonly aria-label="Widget script">' + esc(script) + '</textarea>'
-        + '<p>This script has your private key in it. Anyone who has it can see your rank, points and next game, '
-        + 'but can’t change anything.</p></main><script>'
+        + '<p>This script has your private key in it. Anyone who has it can see your teams’ games, your rank and points, '
+        + 'and whether you’ve picked a Captain, but can’t change anything.</p></main><script>'
         + 'document.getElementById("copy").onclick=async function(){var t=document.getElementById("script"),ok=true;'
         + 'try{await navigator.clipboard.writeText(t.value)}catch(e){t.focus();t.select();ok=document.execCommand("copy")}'
         + 'this.textContent=ok?"Copied":"Select the text below and copy it"};'
