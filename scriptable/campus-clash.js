@@ -145,15 +145,24 @@ function canvas(w, h) {
   return ctx;
 }
 
+// The second line is left out when a countdown goes there (showMain).
 const twoLines = (ctx, w, h, a, b, color) => {
   write(ctx, a, 0, h - 27, { size: 15, weight: 600, color: COLOR.text, max: w });
-  write(ctx, b, 0, h - 5, { size: 14, weight: 400, color, max: w });
+  if (b) write(ctx, b, 0, h - 5, { size: 14, weight: 400, color, max: w });
 };
 
+const COUNT_HEIGHT = 20;
 const scored = (g) => g.mine.points != null && g.opponent.points != null;
 
-async function drawMain(pick, n, data, w, h) {
-  const ctx = canvas(w, h), g = pick.game;
+// What the main panel counts down to, within a day. Further off, it names the day.
+function countdown(pick, n) {
+  const c = pick.kind === "captain" ? { words: "Locks in", to: n.captain.lockAt, color: COLOR.alert }
+    : pick.kind === "next" && !pick.game.startTimeTbd ? { words: "Starts in", to: pick.game.startDate, color: COLOR.muted } : null;
+  return c && new Date(c.to).getTime() - now < 24 * HOUR ? c : null;
+}
+
+async function drawMain(pick, n, data, w, h, counting) {
+  const ctx = canvas(w, counting ? h - COUNT_HEIGHT : h), g = pick.game;
   if (pick.kind === "captain") {
     // An empty spot where the Captain's logo would be.
     const r = 30;
@@ -168,7 +177,7 @@ async function drawMain(pick, n, data, w, h) {
     }
     const both = new Set(data.leagues.map(l => l.sport)).size > 1;
     const sport = n.captain.sport === "basketball" ? "hoops " : "football ";
-    twoLines(ctx, w, h, both ? "No " + sport + "Captain" : "No Captain yet", "Locks " + when(n.captain.lockAt).replace("Today ", ""), COLOR.alert);
+    twoLines(ctx, w, h, both ? "No " + sport + "Captain" : "No Captain yet", counting ? null : "Locks " + when(n.captain.lockAt), COLOR.alert);
   } else if (pick.kind === "live") {
     const size = Math.min(60, (w - 16) / 2), left = size / 2 + 2, right = w - left;
     await drawLogo(ctx, g.mine, left - size / 2, 0, size);
@@ -183,7 +192,8 @@ async function drawMain(pick, n, data, w, h) {
   } else if (pick.kind === "next") {
     await drawLogo(ctx, g.mine, 0, 0, Math.min(72, h - 58));
     const line = (k) => g.mine[k] + (g.at ? " at " : " vs ") + g.opponent[k];
-    twoLines(ctx, w, h, widthOf(line("name"), 12, 600) > w ? line("short") : line("name"), when(g.startDate, g.startTimeTbd), COLOR.muted);
+    twoLines(ctx, w, h, widthOf(line("name"), 12, 600) > w ? line("short") : line("name"),
+      counting ? null : when(g.startDate, g.startTimeTbd), COLOR.muted);
   } else {
     twoLines(ctx, w, h, "No games coming up", "Check back soon", COLOR.muted);
   }
@@ -217,6 +227,30 @@ function show(stack, image, w, h) {
   i.imageSize = new Size(w, h);
 }
 
+// The main panel. Only iOS's own text can tick between refreshes, so the
+// countdown is in the iPhone's font and the rest is drawn in the app's.
+async function showMain(parent, pick, n, data, w, h) {
+  const c = countdown(pick, n);
+  const image = await drawMain(pick, n, data, w, h, !!c);
+  if (!c) return show(parent, image, w, h);
+  const panel = parent.addStack();
+  panel.layoutVertically();
+  panel.size = new Size(w, h);
+  show(panel, image, w, h - COUNT_HEIGHT);
+  const line = panel.addStack();
+  line.size = new Size(w, COUNT_HEIGHT);
+  line.centerAlignContent();
+  const wide = Math.ceil(widthOf(c.words, 14, 400)) + 4, ctx = canvas(wide, COUNT_HEIGHT);
+  write(ctx, c.words, 0, 15, { size: 14, weight: 400, color: c.color, max: wide });
+  show(line, ctx.getImage(), wide, COUNT_HEIGHT);
+  const timer = line.addDate(new Date(c.to));
+  timer.applyTimerStyle();
+  timer.font = Font.systemFont(14);
+  timer.textColor = new Color(c.color);
+  timer.lineLimit = 1;
+  timer.leftAlignText();
+}
+
 async function build(data, medium) {
   const w = new ListWidget();
   w.backgroundColor = new Color(COLOR.bg);
@@ -238,14 +272,18 @@ async function build(data, medium) {
   w.url = SITE + (tap ? tap.path : "/scoreboard");
   if (pick.kind === "live") w.refreshAfterDate = new Date(now + 5 * 60 * 1000);
 
-  const left = pick.kind === "today" ? await drawList(pick.rest, main, h) : await drawMain(pick, n, data, main, h);
+  // A timer that reaches zero starts counting up, so ask for a refresh then.
+  const c = countdown(pick, n);
+  if (c) w.refreshAfterDate = new Date(Math.min(now + 15 * 60 * 1000, new Date(c.to).getTime()));
+
   if (!medium) {
-    show(w, left, main, h);
+    if (pick.kind === "today") show(w, await drawList(pick.rest, main, h), main, h);
+    else await showMain(w, pick, n, data, main, h);
     return w;
   }
   const row = w.addStack();
   row.layoutHorizontally();
-  show(row, left, main, h);
+  await showMain(row, pick, n, data, main, h);
   const rest = size.wide - 32 - main - 28;
   row.addSpacer(28);
   show(row, await drawList(pick.rest, rest, h), rest, h);

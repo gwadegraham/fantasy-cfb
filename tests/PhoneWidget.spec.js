@@ -288,11 +288,12 @@ describe('the Scriptable script', () => {
             setFillColor() {} setStrokeColor() {} setLineWidth() {} drawImageInRect() {} getImage() { return {}; }
         }
         class ListWidget {
-            addImage() { return {}; } addSpacer() {} setPadding() {} layoutHorizontally() {}
+            addImage() { return {}; } addSpacer() {} setPadding() {} layoutHorizontally() {} layoutVertically() {} centerAlignContent() {}
+            addDate(d) { sent.countTo = d.toISOString(); return { applyTimerStyle() { sent.ticking = true; }, leftAlignText() {} }; }
             addStack() { return this; }
         }
         const env = {
-            Request, Path, DrawContext, ListWidget, Point: point, Color: class {}, Size: class {}, Rect: class {},
+            Request, Path, DrawContext, ListWidget, Point: point, Color: class {}, Font: { systemFont() {} }, Size: class {}, Rect: class {},
             Device: { screenSize: () => ({ width: 393, height: 852 }) },
             FileManager: { local: () => ({ joinPath: (a, b) => b, documentsDirectory: () => '', cacheDirectory: () => '',
                 fileExists: p => p in files, readString: p => files[p], readImage: p => files[p],
@@ -329,7 +330,8 @@ describe('the Scriptable script', () => {
 
     it('puts a Captain locking today ahead of a live game, and opens the picker', async () => {
         const { lines, sent } = await run({ body: data({ captain: captain(3.25), games: [live()] }) });
-        expect(lines).toEqual(['No hoops Captain', 'Locks 7:00 PM']);
+        expect(lines).toEqual(['No hoops Captain', 'Locks in']);
+        expect(sent).toMatchObject({ countTo: later(3.25), ticking: true });
         expect(sent.dashes).toBe(16);
         expect(sent.widget.url).toBe('https://example.test/userHome?user=1&league=h#captain');
         expect((await run({ body: data({ captain: captain(3.25) }, ['basketball']) })).lines[0]).toBe('No Captain yet');
@@ -338,8 +340,9 @@ describe('the Scriptable script', () => {
     it('puts a live game ahead of a Captain locking days away, but not the next game', async () => {
         const far = captain(50.25);
         expect((await run({ body: data({ captain: far, games: [live()] }) })).lines).toEqual(['41', '38', '2nd half, 3:45 PM']);
-        expect((await run({ body: data({ captain: far, games: [game('Kansas', 'Duke')] }) })).lines)
-            .toEqual(['No hoops Captain', 'Locks Thu 6:00 PM']);
+        const { lines, sent } = await run({ body: data({ captain: far, games: [game('Kansas', 'Duke')] }) });
+        expect(lines).toEqual(['No hoops Captain', 'Locks Thu 6:00 PM']);
+        expect(sent.countTo).toBeUndefined();
     });
 
     it('grays the side that is behind, and copes with no score yet', async () => {
@@ -356,7 +359,9 @@ describe('the Scriptable script', () => {
         });
 
     it('shows the next game, by short names when the full ones do not fit', async () => {
-        expect((await run({ body: data({ games: [game('Kansas', 'Duke', { at: true })] }) })).lines).toEqual(['Kansas at Duke', 'Today 4:45 PM']);
+        const soon = await run({ body: data({ games: [game('Kansas', 'Duke', { at: true })] }) });
+        expect(soon.lines).toEqual(['Kansas at Duke', 'Starts in']);
+        expect(soon.sent).toMatchObject({ countTo: later(1), ticking: true });
         const long = game('Mississippi State', 'South Carolina', { startDate: later(24 * 10) });
         expect((await run({ body: data({ games: [long] }) })).lines).toEqual(['MISS vs SOUT', 'Jan 1 3:45 PM']);
     });
@@ -369,7 +374,7 @@ describe('the Scriptable script', () => {
     it('lists the evening on small, and the games after the first on medium', async () => {
         const games = [game('Kansas', 'Duke', { startDate: later(2.25) }), game('Auburn', 'LSU', { startDate: later(3.75) }), game('Texas', 'Iowa', { startDate: later(48) })];
         expect((await run({ body: data({ games }) })).lines).toEqual(['6:00 PM', '7:30 PM']);
-        expect((await run({ body: data({ games }), family: 'medium' })).lines).toEqual(['Kansas vs Duke', 'Today 6:00 PM', '7:30 PM', 'Thu']);
+        expect((await run({ body: data({ games }), family: 'medium' })).lines).toEqual(['Kansas vs Duke', 'Starts in', '7:30 PM', 'Thu']);
         expect((await run({ body: data({ games: [live(), live()] }), family: 'medium' })).lines).toContain('41–38');
     });
 
@@ -378,6 +383,12 @@ describe('the Scriptable script', () => {
         const { lines, sent } = await run({ body: data({ games: [tbd('Kansas', 'Duke'), tbd('Auburn', 'LSU')] }) });
         expect(lines).toEqual(['TBD', 'TBD']);
         expect(sent.widget.url).toBe('https://example.test/hoops/game/9');
+    });
+
+    it('asks for a refresh when the countdown ends, before it can count up', async () => {
+        const at = async (h) => (await run({ body: data({ captain: captain(h) }) })).sent.widget.refreshAfterDate.getTime() - NOW;
+        expect(await at(0.1)).toBe(0.1 * HOUR);
+        expect(await at(3)).toBe(0.25 * HOUR);
     });
 
     it('keeps each logo on the phone, and draws the name when one will not load', async () => {
