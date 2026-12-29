@@ -36,6 +36,11 @@ test('the same member viewing a basketball league does not', async () => {
     expect((await html(app('basketball'))).body.member).toBe(false);
 });
 
+test('the iOS app never shows it, whoever is asking', async () => {
+    const res = await html(app('football')).set('User-Agent', 'Mozilla/5.0 (iPhone) Mobile/15E148 CampusClashApp');
+    expect(res.body.member).toBe(false);
+});
+
 test('a non-member never does', async () => {
     expect((await html(app('football', OTHER))).body.member).toBe(false);
 });

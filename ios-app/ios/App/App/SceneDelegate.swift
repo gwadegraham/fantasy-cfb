@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -23,9 +24,142 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// Capacitor leaves swipe-back off, and the app has no browser back button.
 class ShellViewController: CAPBridgeViewController {
+    private var navigationWatcher: NavigationWatcher?
+    private var offlineView: OfflineView?
+
     override func capacitorDidLoad() {
-        webView?.allowsBackForwardNavigationGestures = true
+        guard let webView = webView else { return }
+        // Capacitor leaves swipe-back off, and the app has no browser back button.
+        webView.allowsBackForwardNavigationGestures = true
+
+        let watcher = NavigationWatcher(forwardingTo: webView.navigationDelegate)
+        watcher.onFail = { [weak self] url in self?.showOffline(retrying: url) }
+        watcher.onLoad = { [weak self] in self?.hideOffline() }
+        webView.navigationDelegate = watcher
+        navigationWatcher = watcher // the web view holds its delegate weakly
+    }
+
+    private func showOffline(retrying url: URL?) {
+        hideOffline()
+        let offline = OfflineView(canGoBack: webView?.url != nil)
+        offline.onRetry = { [weak self] in
+            guard let self = self, let target = url ?? self.bridge?.config.serverURL else { return }
+            self.webView?.load(URLRequest(url: target))
+        }
+        offline.onBack = { [weak self] in self?.hideOffline() }
+        offline.frame = view.bounds
+        offline.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(offline)
+        offlineView = offline
+    }
+
+    private func hideOffline() {
+        offlineView?.removeFromSuperview()
+        offlineView = nil
+    }
+}
+
+// Sits in front of Capacitor's navigation delegate to hear when a page fails to
+// load, and passes every call on to it. Not Capacitor's server.errorPath, which
+// also fires for a load that was merely cancelled and loses the page to retry.
+final class NavigationWatcher: NSObject, WKNavigationDelegate {
+    private weak var next: WKNavigationDelegate?
+    var onFail: ((URL?) -> Void)?
+    var onLoad: (() -> Void)?
+
+    private static let networkErrors: Set<Int> = [
+        NSURLErrorNotConnectedToInternet, NSURLErrorTimedOut, NSURLErrorCannotFindHost,
+        NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
+        NSURLErrorSecureConnectionFailed, NSURLErrorDataNotAllowed, NSURLErrorInternationalRoamingOff
+    ]
+
+    init(forwardingTo next: WKNavigationDelegate?) {
+        self.next = next
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        return super.responds(to: aSelector) || (next?.responds(to: aSelector) ?? false)
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        return next
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        next?.webView?(webView, didFinish: navigation)
+        onLoad?()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        next?.webView?(webView, didFail: navigation, withError: error)
+        report(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        next?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+        report(error)
+    }
+
+    private func report(_ error: Error) {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain, Self.networkErrors.contains(error.code) else { return }
+        onFail?(error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+    }
+}
+
+final class OfflineView: UIView {
+    var onRetry: (() -> Void)?
+    var onBack: (() -> Void)?
+
+    init(canGoBack: Bool) {
+        super.init(frame: .zero)
+        // --cc-bg, --cc-muted and --cc-accent in public/styles.css
+        backgroundColor = UIColor(red: 16 / 255, green: 19 / 255, blue: 34 / 255, alpha: 1)
+
+        let title = UILabel()
+        title.text = "Can't reach Campus Clash"
+        title.font = .preferredFont(forTextStyle: .title2)
+        title.textColor = .white
+
+        let detail = UILabel()
+        detail.text = "Check your connection, then try again."
+        detail.font = .preferredFont(forTextStyle: .body)
+        detail.textColor = UIColor(red: 164 / 255, green: 169 / 255, blue: 194 / 255, alpha: 1)
+
+        for label in [title, detail] {
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = true
+        }
+
+        var filled = UIButton.Configuration.filled()
+        filled.title = "Try again"
+        filled.baseBackgroundColor = UIColor(red: 237 / 255, green: 88 / 255, blue: 88 / 255, alpha: 1)
+        filled.baseForegroundColor = .white
+        let retry = UIButton(configuration: filled, primaryAction: UIAction { [weak self] _ in self?.onRetry?() })
+
+        var plain = UIButton.Configuration.plain()
+        plain.title = "Back"
+        plain.baseForegroundColor = .white
+        let back = UIButton(configuration: plain, primaryAction: UIAction { [weak self] _ in self?.onBack?() })
+        back.isHidden = !canGoBack
+
+        let stack = UIStackView(arrangedSubviews: [title, detail, retry, back])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.setCustomSpacing(24, after: detail)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -32)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
