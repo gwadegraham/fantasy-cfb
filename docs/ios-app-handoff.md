@@ -51,7 +51,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, server side | **Done**, merged (PR 708) |
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
-| Step 6, privacy + account deletion | **Built** (28 Dec) on branch `claude/ios-privacy-account-deletion`. Deletion tested on dev (29 Dec). Not merged or deployed |
+| Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
 | Server-side APNs code | None yet |
 
 ### Running the shell
@@ -272,8 +272,7 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Merge and deploy step 6, then check `/privacy` on the live site.
-3. Step 5 (push) once enrollment is approved; step 7 (polish) doesn't need it.
+2. Step 5 (push) once enrollment is approved; step 7 (polish) doesn't need it.
 
 ## Sources (checked 8 and 28 Dec 2026)
 
