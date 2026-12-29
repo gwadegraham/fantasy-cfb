@@ -76,7 +76,9 @@ const config = {
   secret: process.env.AUTH_SECRET,
   baseURL: process.env.URL,
   clientID: process.env.CLIENT_ID,
-  issuerBaseURL: process.env.ISSUER_BASE_URL
+  issuerBaseURL: process.env.ISSUER_BASE_URL,
+  // Signed out after 30 days without a visit, or 90 days after signing in.
+  session: { rolling: true, rollingDuration: 30 * 24 * 60 * 60, absoluteDuration: 90 * 24 * 60 * 60 }
 };
 
 // Expose the league list to every view (the navbar switcher renders from it).

@@ -8,6 +8,8 @@
     var status = document.getElementById('status');
     var FAILED = 'Sign-in failed. Try again.';
     var LOGOUT_PREFIX = 'io.campusclash.app://logout';
+    var OPENED = 'ccSignInOpened';
+    var SPLASH_MS = 1500; // the app's launch animation, which the sheet would cover
     var config = null;
     var attempt = null; // { verifier, state } of the sign-in in progress
 
@@ -113,5 +115,12 @@
         loadConfig()
             .then(function (settings) { return plugins.Browser.open({ url: settings.logoutUrl }); })
             .catch(function () {});
+    } else if (!window.sessionStorage.getItem(OPENED)) {
+        // Only once per launch, so a refused sign-in can't reopen it forever.
+        window.setTimeout(function () {
+            if (button.disabled || attempt) return; // they got there first
+            window.sessionStorage.setItem(OPENED, '1');
+            signIn();
+        }, SPLASH_MS);
     }
 })();

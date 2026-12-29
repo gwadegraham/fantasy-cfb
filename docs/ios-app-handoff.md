@@ -129,8 +129,8 @@ All of these answer 404 until `AUTH0_NATIVE_CLIENT_ID` is set.
 Still open:
 
 - Invite links still open and are claimed in Safari; check that is acceptable.
-- Sessions use the library default (1 day idle, 7 days at most). Decide whether
-  that is too short for an app.
+- Sessions last 30 days idle, 90 days at most (`server.js`), for web and app.
+- The sign-in page opens the login sheet by itself, once per launch.
 - Not checked on a real iPhone (step 8). Only one sign-in method was tried in the
   Simulator, so try Apple, Google and email/password there.
 
