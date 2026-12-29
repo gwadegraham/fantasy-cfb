@@ -645,6 +645,9 @@
    pays as Captain, and what losing out costs (the Q4 penalty, undoubled). */
 .cap-pay { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.4rem; }
 .cap-down { font-size: 0.66rem; font-weight: 800; color: var(--cc-danger-text); }
+/* Football: chance to win and the expected Captain bonus; the roster's best bet. */
+.cap-ev { font-size: 0.66rem; font-weight: 600; color: var(--cc-muted); }
+.cap-best { display: inline-block; vertical-align: middle; font-size: 0.55rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; border-radius: 4px; padding: 0 0.3rem; margin-left: 0.35rem; line-height: 1.6; background: rgba(var(--cc-accent-rgb), .18); color: var(--cc-accent); }
 .captain-team.is-captain { border-color: var(--cc-interactive); background: rgba(142, 140, 240, 0.14); font-weight: 700; }
 /* Locked week: cells are read-only (no pointer, no hover lift). */
 .captain-team.is-locked { cursor: default; opacity: 0.6; }

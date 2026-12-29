@@ -307,6 +307,6 @@ function computeLeagueBands(sortedTotalsDesc, leagueSize, rounds) {
 module.exports = {
     buildRankingProxy, buildPoolContext, projectTeamPoints, computeLeagueBands,
     // helpers reused by draft-grades / tests:
-    seasonVal, spFor, winsFor, confFor, makeFallback, solveQ, expectedCfpPoints,
+    seasonVal, spFor, winsFor, confFor, makeFallback, solveQ, expectedCfpPoints, synthWin,
     HFA, FCS_SP_GAP
 };

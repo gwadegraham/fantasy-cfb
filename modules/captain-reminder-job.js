@@ -35,7 +35,16 @@ async function run() {
         // has passed with no pick (modules/hoops-captain.js). After the
         // reminders, which freeze what they name first; and regardless of
         // push, since a manager with no device still needs it frozen.
-        const frozen = await require('./hoops-captain').freezeLockedWeeks();
+        // Football does the same from 2027, when its default became the
+        // expected-value pick (modules/captain-ev.js).
+        // Each sport on its own: a basketball failure must not skip football.
+        const freezes = await Promise.allSettled([
+            require('./hoops-captain').freezeLockedWeeks(),
+            require('./captain-ev').freezeLockedWeeks()
+        ]);
+        const failed = freezes.find(f => f.status === 'rejected');
+        if (failed) throw failed.reason;
+        const frozen = freezes.reduce((n, f) => n + (f.value || 0), 0);
         if (frozen) result = Object.assign({}, result, { frozen });
     } catch (err) {
         // notifyCaptainLocks catches its own errors, so reaching here means
@@ -53,7 +62,7 @@ async function run() {
 
     const secs = Math.round((Date.now() - startMs) / 1000);
     const summary = `${result.due || 0} manager(s) reminded — ${result.sent || 0} notification(s) delivered`
-        + (result.frozen ? ` · ${result.frozen} basketball default Captain(s) frozen` : '') + ` (${secs}s)`;
+        + (result.frozen ? ` · ${result.frozen} default Captain(s) frozen` : '') + ` (${secs}s)`;
     console.log(`[${JOB_NAME}] ${summary}`);
 
     // Logged after the fact rather than around the work: the run is short, and

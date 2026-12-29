@@ -1050,6 +1050,15 @@ function uhUpTo(games) {
     }
     return html;
 }
+// Football: what Captaining the team is worth on average this week — the
+// chance it wins × what the win pays as Captain (modules/captain-ev.js). One
+// game shows its win chance too; a two-game week shows the total only.
+function uhExpected(games, expected) {
+    if (typeof expected !== 'number' || !isFinite(expected) || !(games || []).length) return '';
+    const one = (games || []).length === 1 && typeof games[0].winProb === 'number';
+    const pct = one ? Math.round(games[0].winProb * 100) + '% · ' : '';
+    return `<span class="cap-ev" title="Chance to win × points as Captain: what this pick adds on average">${pct}≈ +${expected} expected</span>`;
+}
 // The picker dates its tiles by the same rule the matchup card uses, from the
 // same code — h2h-card.js ships in the navbar on every page, so ccH2H is always
 // there. Guarded anyway: no helper means no dates, never a thrown picker.
@@ -1189,11 +1198,12 @@ async function hydrateCaptain(user, activeYear) {
     // Everything below is read off `state`, and basketball re-reads `state`
     // after every pick (the lock follows the Captain), so it is derived again
     // each time rather than computed once.
-    let slateBy, playedBy, datePlan, lockMs, hoops, lockNames, verb, lockWho, lockTbd, lockClause;
+    let slateBy, playedBy, evBy, datePlan, lockMs, hoops, lockNames, verb, lockWho, lockTbd, lockClause;
     const derive = () => {
         slateBy = {};
         playedBy = {};
-        (state.slate || []).forEach(x => { slateBy[x.teamId] = x.games || []; playedBy[x.teamId] = !!x.played; });
+        evBy = {};
+        (state.slate || []).forEach(x => { slateBy[x.teamId] = x.games || []; playedBy[x.teamId] = !!x.played; evBy[x.teamId] = x.expected; });
         // API week 1 folds in the opening weekend, so a manager can hold a team that
         // plays a full week before the rest — and then "Sat 2:30 PM" names two
         // different Saturdays. Date the times when this week's slate straddles more
@@ -1276,8 +1286,10 @@ async function hydrateCaptain(user, activeYear) {
     // one of them, which a grid of bare logos gives no way to see.
     const tileBody = (t) => {
         const games = slateBy[t.id] || [];
-        const badge = games.length > 1 ? `<span class="cap-2g">${games.length} games</span>` : '';
-        const pay = uhUpTo(games);
+        const badge = (games.length > 1 ? `<span class="cap-2g">${games.length} games</span>` : '')
+            // The highest expected value on the roster — only when it is worth something.
+            + (state.bestTeamId != null && Number(state.bestTeamId) === Number(t.id) && evBy[t.id] > 0 ? `<span class="cap-best">Best bet</span>` : '');
+        const pay = uhUpTo(games) + (uhExpected(games, evBy[t.id]) ? ' ' + uhExpected(games, evBy[t.id]) : '');
         const lines = games.length
             ? games.map(g => `<span class="cap-tg">${uhQChip(g)}${escapeHtml(g.ha)} ${uhRankTag(g.oppRank)}${escapeHtml(g.opp)}${g.kickoff ? ' · ' + escapeHtml(uhFmtLock(g.kickoff, { dated: uhNeedsDate(g.kickoff, datePlan) })) : ' · ' + uhTbdDay(g.day)}</span>`).join('')
             : `<span class="cap-tg">No game this week</span>`;
@@ -1410,9 +1422,9 @@ async function hydrateCaptain(user, activeYear) {
                     return;
                 }
                 state.teamId = next;
-                // Clearing a pick before the lock: the default is whatever
-                // the server would now pick, which a reload shows.
-                if (next != null) state.autoTeamId = null;
+                // Football's state names the default even while a pick is
+                // set, so clearing the pick shows it again (every line that
+                // names it checks teamId first).
                 setGlance(); paint(container);
                 if (window.ccToast) ccToast.success(next ? `Captain set: ${teamById[next].school}` : 'Captain cleared');
             } catch (e) { if (window.ccToast) ccToast.error(e.message); }
