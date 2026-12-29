@@ -42,7 +42,7 @@ it over more days is fine; wasting a session is not.
 | Item | Status |
 | --- | --- |
 | Research and plan | Done (this file) |
-| Apple Developer Program enrollment | Submitted 28 Dec, individual, **pending Apple's approval** |
+| Apple Developer Program enrollment | **Approved** (seen 29 Dec), individual, valid through 29 Dec 2027 |
 | Build Mac | Personal Mac is **Intel** (i7-9750H, macOS 26.7.3): cannot run Xcode 27 |
 | Xcode 26.6 | Installed and selected (28 Dec). iOS 26.5 Simulator runtime ready |
 | Test iPhone | iOS 27.2.1 |
@@ -133,16 +133,6 @@ Owner setup and testing (29 Dec):
   left the dev tenant, and the database kept only a "Former Manager" record with
   no email or login, removed from the draft order. It had no league history and
   no photo, so neither of those paths has had a real run.
-
-### Enrollment note
-
-The Apple Developer iPhone app now says "Enrollment through the Apple Developer
-app is not available for this Apple Account". That is expected while an
-enrollment is already pending. **Do not enroll again** on the website (risk of a
-second $99 charge). If no confirmation email arrives within 24 hours of
-purchase, contact Apple Developer Support with the Enrollment ID from the
-purchase email (https://developer.apple.com/contact/). The real site is
-developer.apple.com (with the dot).
 
 ## Two-stage toolchain (decided 28 Dec)
 
@@ -271,8 +261,8 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Step 5 (push) once enrollment is approved; step 7 (polish) doesn't need it.
+1. Step 5 (push). It needs an APNs key from the developer portal.
+2. Step 7 (polish).
 
 ## Sources (checked 8 and 28 Dec 2026)
 
