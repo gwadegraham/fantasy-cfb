@@ -36,6 +36,10 @@ const accountSchema = new mongoose.Schema({
     // corroboration, not the key — see modules/identity-guard.js.
     authSub: { type: String },
 
+    // Set when the person deleted their account (modules/account-deletion.js).
+    // The record stays, anonymized, so league history still adds up.
+    deletedAt: { type: Date },
+
     avatarUrl: { type: String },
     // `default: false` matches models/user.js. Both consumers treat it as a
     // falsy check so behaviour is identical either way, but this is the one

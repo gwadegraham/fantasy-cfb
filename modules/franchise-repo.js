@@ -51,6 +51,10 @@ const ACCOUNT_FIELDS = ['firstName', 'lastName', 'email', 'authSub', 'avatarUrl'
     'profilePrompted', 'color', 'pushSubscriptions', 'pushPrefs'];
 const FRANCHISE_FIELDS = ['isUpdated', 'lastUpdated', 'captainReminders', 'recapNotices'];
 
+// Account state that never existed on `users`, so it is kept out of the list
+// above (which mirrors the migration). Single-manager reads can ask for it.
+const ACCOUNT_STATE_FIELDS = ['deletedAt'];
+
 // What a LIST read exposes — deliberately narrower than the full document.
 //
 // The /users list endpoints have always projected these and only these, which
@@ -99,6 +103,7 @@ function toUserShape(account, franchise, { list = false, explicit = false } = {}
 
     const doc = { _id: account._id };
     accountFields.forEach(f => { if (account[f] !== undefined) doc[f] = account[f]; });
+    ACCOUNT_STATE_FIELDS.forEach(f => { if (account[f]) doc[f] = account[f]; });
     if (franchise) {
         doc.league = franchise.league;
         doc.seasons = franchise.seasons || [];
@@ -188,7 +193,7 @@ async function byAccountId(accountId, { league, fields } = {}) {
     // got NO seasons — which on GET /users/me/push silently turns "you have a
     // roster this season" into false.
     const roots = fields && new Set(fields.map(f => f.split('.')[0]));
-    const accountFields = fields && ACCOUNT_FIELDS.filter(f => roots.has(f));
+    const accountFields = fields && ACCOUNT_FIELDS.concat(ACCOUNT_STATE_FIELDS).filter(f => roots.has(f));
     const franchiseFields = fields && franchiseSideOf(fields);
 
     const account = await Account.findById(
@@ -897,8 +902,8 @@ async function joinDraftOrder(league, season, accountId) {
 // scores are not this function's to reset.
 async function addFranchise(accountId, league, { season, lastUpdated } = {}) {
     if (!league) throw new Error('addFranchise: a league is required');
-    const account = await Account.findById(accountId, { _id: 1 }).lean();
-    if (!account) {
+    const account = await Account.findById(accountId, { _id: 1, deletedAt: 1 }).lean();
+    if (!account || account.deletedAt) {
         const err = new Error(`addFranchise: no account ${accountId}`);
         err.status = 404;
         throw err;
@@ -929,6 +934,41 @@ async function addFranchise(accountId, league, { season, lastUpdated } = {}) {
     }
 }
 
+// Every uploaded picture on the account and its league entries.
+async function photoUrls(accountId) {
+    const account = await Account.findById(accountId, { avatarUrl: 1 }).lean();
+    const franchises = await Franchise.find({ accountId }, { avatarUrl: 1 }).lean();
+    return [...new Set([account, ...franchises]
+        .map(d => d && d.avatarUrl)
+        .filter(url => url && url.includes('res.cloudinary.com')))];
+}
+
+async function isDeleted(accountId) {
+    return !!(await Account.exists({ _id: accountId, deletedAt: { $ne: null } }));
+}
+
+// Strip the person out of their account and league entries. Rosters, scores,
+// captain picks and H2H results stay, under a placeholder name. `dropSeasons`
+// answers, for one franchise, which season entries hold nothing and should go.
+async function anonymizeManager(accountId, { placeholder, dropSeasons }) {
+    const franchises = await Franchise.find({ accountId },
+        { league: 1, 'seasons.season': 1, 'seasons.teams.id': 1, 'seasons.teamRefs': 1, 'seasons.weeklyScore.week': 1 }).lean();
+    for (const f of franchises) {
+        const drop = dropSeasons(f);
+        if (drop.length) {
+            await Franchise.updateOne({ _id: f._id }, { $pull: { seasons: { season: { $in: drop } } } });
+        }
+        await Franchise.updateOne({ _id: f._id }, { $unset: {
+            'seasons.$[].franchiseName': '', avatarUrl: '', captainReminders: '', recapNotices: ''
+        } });
+    }
+    // Last: `deletedAt` is what refuses a retry, so a failure above can be retried.
+    await Account.updateOne({ _id: accountId }, {
+        $set: Object.assign({ deletedAt: new Date(), profilePrompted: true }, placeholder),
+        $unset: { email: '', authSub: '', avatarUrl: '', pushSubscriptions: '', pushPrefs: '' }
+    });
+}
+
 // Trim an assembled document to the fields a caller asked for, `_id` always
 // surviving because every caller keys on it.
 function keepOnly(doc, fields) {
@@ -945,6 +985,7 @@ function keepOnly(doc, fields) {
 }
 
 module.exports = {
+    isDeleted, anonymizeManager, photoUrls,
     toUserShape, byLeagueAndSeason, bySeason, byAccountId, byLeagueAndSeasonForAccount, byLeague, byIds, all, leaguesFor, seasonsByLeague, hydrate, findManagers, anyFranchise,
     usedColors, asProjection, seasonScopedProjection, keepOnly, franchiseSideOf,
     projectionManagers, h2hManagers, leaguesWithSeason,

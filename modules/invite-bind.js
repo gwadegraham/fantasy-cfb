@@ -55,7 +55,7 @@ function decideInvite({ invite, sub, tokenEmail, sessionUserId, record, lookupEr
     // A DB hiccup shouldn't spend the invite — leave the cookie and retry.
     if (lookupError) return { action: 'skip', reason: 'lookup-error' };
 
-    if (!record) return { action: 'refuse', reason: 'no-record' };
+    if (!record || record.deletedAt) return { action: 'refuse', reason: 'no-record' };
 
     // A record with NO league is a refusal, not a free pass.
     //
@@ -229,7 +229,7 @@ function inviteBind(deps) {
                     // franchise is simply in another league. The comparison has
                     // to be against the league the record ACTUALLY holds.
                     record = await repo.byAccountId(invite.userId,
-                        { fields: ['email', 'league', 'authSub', 'firstName'] });
+                        { fields: ['email', 'league', 'authSub', 'firstName', 'deletedAt'] });
                 } catch (e) {
                     lookupError = true;
                 }

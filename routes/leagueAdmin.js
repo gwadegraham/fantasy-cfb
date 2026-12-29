@@ -225,7 +225,7 @@ async function candidates(req, league) {
     });
     if (!leaguesBy.size) return [];
     const accounts = await Account.find(
-        { _id: { $in: [...leaguesBy.keys()] } },
+        { _id: { $in: [...leaguesBy.keys()] }, deletedAt: null },
         { firstName: 1, lastName: 1, avatarUrl: 1, color: 1 }
     ).lean();
     return accounts

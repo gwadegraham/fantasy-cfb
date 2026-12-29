@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const widgetToken = require('./widget-token');
+const franchiseRepo = require('./franchise-repo');
 const { widgetData } = require('./widget-data');
 
 const SCRIPT = path.join(__dirname, '..', 'scriptable', 'campus-clash.js');
@@ -73,6 +74,7 @@ function mount(app, { requiresAuth, secret = () => process.env.AUTH_SECRET, site
         if (!accountId) return res.status(401).json({ message: 'Unauthorized' });
         // Express 4 does not catch a rejected handler, and that exits the dyno.
         try {
+            if (await franchiseRepo.isDeleted(accountId)) return res.status(401).json({ message: 'Unauthorized' });
             res.json(await widgetData(accountId));
         } catch (err) {
             console.error('widget:', err.message);
