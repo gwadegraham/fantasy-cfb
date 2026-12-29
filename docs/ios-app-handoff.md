@@ -52,7 +52,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
-| Step 5, push (app + server) | **Code done** (29 Dec) on branch `claude/ios-push`; see "Push in the app". No APNs key yet, so **nothing has been sent through Apple** |
+| Step 5, push (app + server) | **Code done** (29 Dec) on branch `claude/ios-push`; see "Push in the app". Owner setup done; **no alert has been sent to a device yet** |
 | Shell fixes (part of step 7) | **Merged** (PR 713): links stay in the app, news opens in a sheet, swipe-back, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
 ### Running the shell
@@ -155,18 +155,15 @@ Owner setup and testing (29 Dec):
 - `npm install` in `ios-app/` is needed for `@capacitor/push-notifications`.
 - Specs: `tests/Apns.spec.js`, `tests/PushAlertsApp.spec.js`.
 
-Owner setup still to do:
+Owner setup, done 29 Dec (owner-reported):
 
-1. developer.apple.com > Certificates, Identifiers & Profiles > **Keys** > +:
-   enable Apple Push Notifications service, configured **Sandbox & Production**,
-   **Team Scoped**. Download the `.p8` (only possible once) and keep it outside
-   the repo.
-2. Set `APNS_KEY` (the file's contents), `APNS_KEY_ID` and `APNS_TEAM_ID` in
-   `.env` and in Heroku config vars. Until then the app says alerts are not
-   configured. Optional: `APNS_BUNDLE_ID` (default `io.campusclash.app`),
-   `APNS_ENV=sandbox` to try sandbox first.
-3. In Xcode, add the Apple ID and pick the team (App target > Signing &
-   Capabilities). Push Notifications should already be listed.
+- `io.campusclash.app` is registered with Push Notifications, and signing works
+  for an iPhone 16 Pro. The team is set in `project.pbxproj`.
+- The APNs key is Sandbox & Production, and Apple accepted it on both. The `.p8`
+  stays outside the repo.
+- `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` are in `.env` and on Heroku.
+  Optional: `APNS_BUNDLE_ID` (default `io.campusclash.app`), `APNS_ENV=sandbox`
+  to try sandbox first.
 
 Then test (not done): sign in to the app, My Team > Edit your profile > **Turn on
 alerts**, **Send a test**, tap the notification. The app loads campusclash.io, so
@@ -301,7 +298,7 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Owner: finish the push setup under "Push in the app", then test it.
+1. Merge and deploy PR 714, then test push (see "Push in the app").
 2. Step 7 (polish).
 
 ## Sources (checked 8 and 28 Dec 2026)
