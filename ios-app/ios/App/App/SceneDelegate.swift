@@ -27,6 +27,21 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 class ShellViewController: CAPBridgeViewController {
     private var navigationWatcher: NavigationWatcher?
     private var offlineView: OfflineView?
+    private weak var splashView: SplashView? // nil once it has faded out
+
+    override func viewDidLoad() {
+        // Added first, so it covers the web view while the first page loads.
+        let splash = SplashView(frame: view.bounds)
+        splash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(splash)
+        splashView = splash
+        super.viewDidLoad()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        splashView?.play()
+    }
 
     override func capacitorDidLoad() {
         guard let webView = webView else { return }
@@ -34,8 +49,14 @@ class ShellViewController: CAPBridgeViewController {
         webView.allowsBackForwardNavigationGestures = true
 
         let watcher = NavigationWatcher(forwardingTo: webView.navigationDelegate)
-        watcher.onFail = { [weak self] url in self?.showOffline(retrying: url) }
-        watcher.onLoad = { [weak self] in self?.hideOffline() }
+        watcher.onFail = { [weak self] url in
+            self?.splashView?.dismiss()
+            self?.showOffline(retrying: url)
+        }
+        watcher.onLoad = { [weak self] in
+            self?.splashView?.dismiss()
+            self?.hideOffline()
+        }
         webView.navigationDelegate = watcher
         navigationWatcher = watcher // the web view holds its delegate weakly
     }
@@ -161,5 +182,90 @@ final class OfflineView: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+}
+
+// The app icon's mark, animated: the letterman C drops in, the script C crashes
+// through it and both shudder. The art comes from
+// design/app-icon/make_ios_options.py, each letter on the icon's 1024 canvas.
+final class SplashView: UIView {
+    // Seconds until the animation has finished, and the longest to wait for a page.
+    private static let length: TimeInterval = 1.3
+    private static let limit: TimeInterval = 10
+
+    private let mark = UIView()
+    private let block = UIImageView(image: UIImage(named: "SplashBlock"))
+    private let script = UIImageView(image: UIImage(named: "SplashScript"))
+    private var startedAt: Date?
+    private var wantsDismiss = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 16 / 255, green: 19 / 255, blue: 34 / 255, alpha: 1)
+        addSubview(mark)
+        for letter in [block, script] {
+            letter.alpha = 0
+            mark.addSubview(letter)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // bounds and center, not frame: the letters may be mid-transform
+        let side = min(bounds.width, bounds.height)
+        mark.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        mark.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        for letter in [block, script] {
+            letter.bounds = mark.bounds
+            letter.center = CGPoint(x: side / 2, y: side / 2)
+        }
+    }
+
+    func play() {
+        guard startedAt == nil else { return }
+        startedAt = Date()
+        layoutIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.limit) { [weak self] in self?.dismiss() }
+
+        if UIAccessibility.isReduceMotionEnabled {
+            block.alpha = 1
+            script.alpha = 1
+        } else {
+            let unit = mark.bounds.width / 1024
+            block.transform = CGAffineTransform(translationX: 0, y: -260 * unit)
+            UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.65, initialSpringVelocity: 0) {
+                self.block.alpha = 1
+                self.block.transform = .identity
+            }
+            script.transform = CGAffineTransform(translationX: 520 * unit, y: 380 * unit).rotated(by: 35 * .pi / 180)
+            UIView.animate(withDuration: 0.45, delay: 0.35, options: .curveEaseIn, animations: {
+                self.script.alpha = 1
+                self.script.transform = .identity
+            }, completion: { _ in self.shudder() })
+        }
+        if wantsDismiss { dismiss() }
+    }
+
+    private func shudder() {
+        let shake = CAKeyframeAnimation(keyPath: "transform.translation")
+        shake.values = [(0, 0), (-5, -3), (5, 3), (-3, 1), (2, -1), (0, 0)]
+            .map { NSValue(cgSize: CGSize(width: $0.0, height: $0.1)) }
+        shake.duration = 0.3
+        mark.layer.add(shake, forKey: "shudder")
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    // Waits for the animation to finish, then fades to the page.
+    func dismiss() {
+        wantsDismiss = true
+        guard let startedAt = startedAt else { return }
+        let wait = max(0, Self.length - Date().timeIntervalSince(startedAt))
+        UIView.animate(withDuration: 0.25, delay: wait, options: [], animations: {
+            self.alpha = 0
+        }, completion: { _ in self.removeFromSuperview() })
     }
 }

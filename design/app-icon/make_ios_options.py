@@ -3,10 +3,15 @@
 
     python3 design/app-icon/make_ios_options.py
 
-writes design/app-icon/ios-options.html. Glyphs and colours come from
+writes design/app-icon/ios-options.html. With --export it also writes the
+chosen option (F) into the iOS asset catalog. Glyphs and colours come from
 make_options.py, so option A is the shipped web icon exactly.
 """
+import json
 import os
+import subprocess
+import sys
+import tempfile
 
 from make_options import (HERE, NAVY, RED, CREAM, AMBER, G_C, G_CC, P_C,
                           glyph, collision)
@@ -36,6 +41,30 @@ def letters(block_fill, script_fill, key_fill):
 # A -- shipped ------------------------------------------------------------
 def a():
     block, script = letters(CREAM, RED, NAVY)
+    return (rect(NAVY) + block + script,
+            rect(NAVY) + g('a-block', block) + g('a-script', script))
+
+
+# F -- chosen: A's collision with D's chenille block C ---------------------
+def chenille(cx, cy, h):
+    d_, (x0, y0, x1, y1) = G_C
+    k, s = h / 600, h / (y1 - y0)
+    patch = (glyph(G_C, cx, cy, h, RED, RED, 132 * k)
+             + glyph(G_C, cx, cy, h, NAVY, NAVY, 84 * k)
+             + glyph(G_C, cx, cy, h, CREAM, CREAM, 40 * k))
+    place = (f'translate({cx} {cy}) scale({s:.5f}) '
+             f'translate({-(x0 + x1) / 2:.1f} {-(y0 + y1) / 2:.1f})')
+    return patch + (f'<path transform="{place}" d="{d_}" fill="none" stroke="{RED}" '
+                    f'stroke-width="{9 * k / s:.1f}" '
+                    f'stroke-dasharray="{24 * k / s:.1f} {18 * k / s:.1f}"/>')
+
+
+def chosen_letters():
+    return chenille(398, 424, 500), letters(CREAM, RED, NAVY)[1]
+
+
+def f():
+    block, script = chosen_letters()
     return (rect(NAVY) + block + script,
             rect(NAVY) + g('a-block', block) + g('a-script', script))
 
@@ -102,6 +131,8 @@ def e():
 
 
 OPTIONS = [
+    ('F', 'Letterman Collision (chosen)', 'A, with D’s chenille block C in cream.',
+     'The varsity patch drops in, then the red script C crashes through it and both shudder.', f()),
     ('A', 'Collision', 'The web icon, unchanged.',
      'The block C drops in, then the red script C crashes through it and both shudder.', a()),
     ('B', 'Gameday Red', 'Variation: the same mark on a red field. Easier to spot on a Home Screen.',
@@ -129,7 +160,7 @@ button{background:#ed5858;color:#F4F6FB;border:0;border-radius:8px;padding:8px 1
 .play g,.play .b-ring{transform-box:view-box;transform-origin:512px 512px}
 .play .a-block{animation:a-block .5s cubic-bezier(.2,.9,.3,1.3) both}
 .play .a-script{animation:a-script .45s .35s cubic-bezier(.5,0,.8,.4) both}
-.play svg.A{animation:shake .3s .8s linear}
+.play svg.A,.play svg.F{animation:shake .3s .8s linear}
 @keyframes a-block{from{opacity:0;transform:translateY(-260px)}}
 @keyframes a-script{from{opacity:0;transform:translate(520px,380px) rotate(35deg)}}
 @keyframes shake{20%{transform:translate(-5px,-3px)}40%{transform:translate(5px,3px)}60%{transform:translate(-3px,1px)}80%{transform:translate(2px,-1px)}}
@@ -189,11 +220,48 @@ def page():
             f'<svg class="{key}" viewBox="0 0 1024 1024">{splash}</svg></div></section>')
     return ('<!doctype html><meta charset="utf-8"><title>Campus Clash iOS icon options</title>'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<style>{CSS}</style><h1>iOS app icon and splash: five options</h1>'
+            f'<style>{CSS}</style><h1>iOS app icon and splash: options</h1>'
             '<p>Icons at 180, 60 and 40 px. Tap a phone to replay its animation.</p>'
             + ''.join(rows) + f'<script>{JS}</script>\n')
 
 
+# The app's images, rasterised by headless Chrome -------------------------
+CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+ASSETS = os.path.join(HERE, '../../ios-app/ios/App/App/Assets.xcassets')
+
+
+def png(body, size, path):
+    # Chrome can exit non-zero after writing the shot, so check for the file.
+    if os.path.exists(path):
+        os.remove(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, 'a.svg')
+        with open(src, 'w') as fh:
+            fh.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" '
+                     f'width="{size}" height="{size}">{body}</svg>')
+        done = subprocess.run([CHROME, '--headless', '--disable-gpu', '--hide-scrollbars',
+                        '--default-background-color=00000000',
+                        f'--window-size={size},{size}', f'--screenshot={path}',
+                        'file://' + src], capture_output=True)
+    if not os.path.exists(path):
+        sys.exit(done.stderr.decode())
+
+
+def export():
+    block, script = chosen_letters()
+    png(rect(NAVY) + block + script, 1024,
+        os.path.join(ASSETS, 'AppIcon.appiconset/AppIcon-512@2x.png'))
+    for name, body in (('SplashBlock', block), ('SplashScript', script)):
+        folder = os.path.join(ASSETS, name + '.imageset')
+        os.makedirs(folder, exist_ok=True)
+        png(body, 1536, os.path.join(folder, name + '.png'))
+        with open(os.path.join(folder, 'Contents.json'), 'w') as fh:
+            json.dump({'images': [{'idiom': 'universal', 'filename': name + '.png'}],
+                       'info': {'author': 'xcode', 'version': 1}}, fh, indent=2)
+
+
 if __name__ == '__main__':
+    if '--export' in sys.argv:
+        export()
     with open(os.path.join(HERE, 'ios-options.html'), 'w') as fh:
         fh.write(page())
