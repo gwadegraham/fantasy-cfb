@@ -12,10 +12,17 @@
 // Pure: no I/O, no Mongo, no network. routes/playoffs.js does the fetching and
 // storing; modules/scoring-detectors.js does the reading.
 
-// The closed round vocabulary, matching CFBD's `round` codes. Verified
-// identical across both published 12-team brackets (2024 and 2025).
+const { formatForBracket } = require('./cfp-format');
+
+// The closed round vocabulary, matching CFBD's `round` codes. The 12-team codes
+// are verified identical across both published 12-team brackets (2024 and
+// 2025). SECOND_ROUND is the 24-team format's new round (2027+); CFBD had not
+// published a 24-team payload when it was added, so its code is the obvious
+// guess. If CFBD names it anything else, deriveBracket still refuses the
+// payload loudly rather than storing a bracket with a round missing.
 const ROUNDS = {
     FIRST_ROUND: 'first_round',
+    SECOND_ROUND: 'second_round',
     QUARTERFINAL: 'quarterfinal',
     SEMIFINAL: 'semifinal',
     CHAMPIONSHIP: 'championship'
@@ -51,55 +58,61 @@ function eachMatchup(payload) {
 }
 
 // Two INDEPENDENT CFBD signals name the teams that got a first-round bye:
-// the participant's `firstRoundBye` flag, and occupying a quarterfinal slot
-// that no earlier matchup feeds (`source: null`). Graham's league pays a bonus
-// for the bye, so a disagreement between them is worth failing loudly over
-// rather than picking a winner — the notes fallback still scores the game.
+// the participant's `firstRoundBye` flag, and occupying a slot in the round
+// the byes enter that no earlier matchup feeds (`source: null`). Graham's
+// league pays a bonus for the bye, so a disagreement between them is worth
+// failing loudly over rather than picking a winner — the notes fallback still
+// scores the game.
 //
-// The trap this guards, and the reason the check is scoped to QUARTERFINAL
-// slots: first-round slots are also sourceless (2025 Oregon is seed 5, source
-// null, no bye). Read "source is null" unscoped and every first-round team
-// collects the bye bonus.
+// The round the byes enter depends on the format: the quarterfinal in the
+// 12-team bracket, the second round in the 24-team one (modules/cfp-format.js).
 //
-// Skipped when the quarterfinal round isn't in the payload yet, or when its bye
-// slots aren't populated: there's nothing to cross-check, and no quarterfinal
-// game is in `games` to score off either.
-function crossCheckByes(matchups, byeTeamIds) {
-    const qfSlots = [];
+// The trap this guards, and the reason the check is scoped to that ONE round:
+// first-round slots are also sourceless (2025 Oregon is seed 5, source null,
+// no bye). Read "source is null" unscoped and every first-round team collects
+// the bye bonus.
+//
+// Skipped when the format has no byes, when the entry round isn't in the
+// payload yet, or when its bye slots aren't populated: there's nothing to
+// cross-check, and no game in that round is in `games` to score off either.
+function crossCheckByes(matchups, byeTeamIds, entryRound) {
+    if (!entryRound) return;
+    const entrySlots = [];
     for (const m of matchups) {
-        if (m.round !== ROUNDS.QUARTERFINAL) continue;
-        for (const slot of (Array.isArray(m.matchup.slots) ? m.matchup.slots : [])) qfSlots.push(slot);
+        if (m.round !== entryRound) continue;
+        for (const slot of (Array.isArray(m.matchup.slots) ? m.matchup.slots : [])) entrySlots.push(slot);
     }
-    if (!qfSlots.length) return;
+    if (!entrySlots.length) return;
 
-    const sourceless = qfSlots.filter(s => !s.source && participantOf(s));
+    const sourceless = entrySlots.filter(s => !s.source && participantOf(s));
     if (!sourceless.length) return;
 
     const byes = new Set(byeTeamIds);
     const named = (s) => `${participantOf(s).school} (${participantOf(s).id})`;
+    const roundName = entryRound.replace('_', ' ');
 
-    // 1. A sourceless quarterfinal slot IS a bye slot.
+    // 1. A sourceless slot in the entry round IS a bye slot.
     for (const slot of sourceless) {
         if (!byes.has(participantOf(slot).id)) {
             throw new BracketRejected(
-                `${named(slot)} occupies a quarterfinal slot with no source but is not flagged firstRoundBye`);
+                `${named(slot)} occupies a ${roundName} slot with no source but is not flagged firstRoundBye`);
         }
     }
 
-    // 2. A bye team never arrives at a quarterfinal by winning something.
-    for (const slot of qfSlots) {
+    // 2. A bye team never arrives at its first game by winning something.
+    for (const slot of entrySlots) {
         const team = participantOf(slot);
         if (slot.source && team && byes.has(team.id)) {
             throw new BracketRejected(
-                `${named(slot)} is flagged firstRoundBye but reaches the quarterfinal via ${slot.source.bracketSlot}`);
+                `${named(slot)} is flagged firstRoundBye but reaches the ${roundName} via ${slot.source.bracketSlot}`);
         }
     }
 
     // 3. Every flagged bye is accounted for by a slot (catches a bye flag on a
-    //    team that isn't in the bracket's quarterfinal round at all).
+    //    team that isn't in the entry round at all).
     if (sourceless.length !== byes.size) {
         throw new BracketRejected(
-            `${byes.size} teams flagged firstRoundBye but ${sourceless.length} sourceless quarterfinal slots`);
+            `${byes.size} teams flagged firstRoundBye but ${sourceless.length} sourceless ${roundName} slots`);
     }
 }
 
@@ -142,7 +155,9 @@ function deriveBracket(payload) {
         }
     }
 
-    crossCheckByes(matchups, participants.filter(p => p.firstRoundBye).map(p => p.teamId));
+    const format = formatForBracket({ teamCount: payload.teamCount, participants, season: payload.season });
+    crossCheckByes(matchups, participants.filter(p => p.firstRoundBye).map(p => p.teamId),
+        format && format.byeEntryRound);
 
     const games = [];
     for (const m of matchups) {
