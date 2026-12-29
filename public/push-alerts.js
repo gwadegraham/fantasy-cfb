@@ -373,6 +373,12 @@
             prefsWrap.hidden = true;
 
             if (!supported()) {
+                // The iOS app's web view has no web push, and "add it to your
+                // home screen" is no answer from inside an app.
+                if (navigator.userAgent.indexOf('CampusClashApp') !== -1) {
+                    say('Alerts aren\u2019t in the app yet. For now, turn them on in the Home Screen version of Campus Clash.', 'info');
+                    return;
+                }
                 // On iOS an uninstalled site reports no PushManager at all, so
                 // this branch has to distinguish "install it" from "this browser
                 // can't" — otherwise every iPhone reads as unsupported.

@@ -13,7 +13,8 @@
 //
 // Links are plain, no target=_blank: in the installed app iOS opens an
 // out-of-scope link in a sheet over the app (Done comes back), while
-// _blank hands it to Safari and leaves the app.
+// _blank hands it to Safari and leaves the app. The iOS app opens them in a
+// sheet too (public/app-shell.js).
 // Works in the browser and under Node (module.exports) for tests.
 
 (function (global) {

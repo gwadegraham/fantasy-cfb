@@ -439,3 +439,21 @@ describe('the repair on app open', () => {
         expect(document.querySelector('[push-status]').textContent).toBe('Alerts are on for this device and 1 other.');
     });
 });
+
+describe('inside the iOS app', () => {
+    it('says alerts are not there yet instead of asking to install', async () => {
+        document.body.innerHTML = PANEL;
+        Object.defineProperty(window.navigator, 'userAgent', { value: IPHONE_UA + ' CampusClashApp', configurable: true });
+        // The app's web view has none of the web push APIs.
+        delete window.PushManager;
+        delete window.Notification;
+        delete window.PushAlerts;
+        window.eval(SOURCE);
+        window.PushAlerts.mount(document.querySelector('[push-alerts]'));
+        await settle();
+
+        const status = document.querySelector('[push-status]').textContent;
+        expect(status).toMatch(/aren’t in the app yet/);
+        expect(status).not.toMatch(/Add to Home Screen/);
+    });
+});

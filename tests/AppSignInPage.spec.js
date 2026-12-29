@@ -28,7 +28,7 @@ function load({ signedOut = false, plugins = true, exchange = answer({ handoffUr
     const on = (name, fn) => { listeners[name] = fn; };
     browser = { open: jest.fn(async () => {}), close: jest.fn(async () => {}), addListener: on };
     fetch = jest.fn(async (url) => (url === '/auth/app/config' ? answer(CONFIG) : exchange));
-    location = { assign: jest.fn() };
+    location = { replace: jest.fn() };
     const win = {
         location,
         Capacitor: plugins ? { Plugins: { Browser: browser, App: { addListener: on } } } : undefined
@@ -68,7 +68,7 @@ test('opens Auth0 in the sheet, then exchanges the code and follows the handoff'
     // The verifier sent to the server matches the challenge sent to Auth0.
     expect(crypto.createHash('sha256').update(body.codeVerifier).digest('base64url'))
         .toBe(sent.get('code_challenge'));
-    expect(location.assign).toHaveBeenCalledWith('/auth/handoff?code=h');
+    expect(location.replace).toHaveBeenCalledWith('/auth/handoff?code=h');
 });
 
 test('ignores a callback that is not from this attempt', async () => {
@@ -78,7 +78,7 @@ test('ignores a callback that is not from this attempt', async () => {
     await comeBack({ code: 'abc', state: 'someone-elses' });
     await listeners.appUrlOpen({ url: 'io.campusclash.app://other' });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
 });
 
 test('shows why Auth0 refused, and lets the person retry', async () => {
@@ -94,7 +94,7 @@ test('shows the server message when the exchange is refused', async () => {
     const sent = await start();
     await comeBack({ code: 'abc', state: sent.get('state') });
     expect(status()).toBe('Sign-in failed. Try again.');
-    expect(location.assign).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
 });
 
 test('closing the sheet by hand re-enables the button', async () => {

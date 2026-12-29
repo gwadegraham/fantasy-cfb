@@ -53,6 +53,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
 | Server-side APNs code | None yet |
+| Shell fixes (part of step 7) | Branch `claude/ios-shell-fixes`: links stay in the app, news opens in a sheet, swipe-back, alerts message, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
 ### Running the shell
 
@@ -65,6 +66,9 @@ it over more days is fine; wasting a session is not.
 - Bundle ID `io.campusclash.app`. It can't change once registered with an App
   Store Connect upload, so change it before step 5 if wanted.
 - Icon and splash are still Capacitor's placeholders (step 7).
+
+- The app's screen is created in `SceneDelegate.swift` (`ShellViewController`),
+  not by `Main.storyboard`.
 
 ### Sign-in endpoints (step 4)
 

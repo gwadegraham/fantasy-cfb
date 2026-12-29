@@ -89,7 +89,8 @@
             });
             var body = await response.json().catch(function () { return {}; });
             if (!response.ok || !body.handoffUrl) return fail(body.message || FAILED);
-            window.location.assign(body.handoffUrl);
+            // replace, so swiping back never returns to this page.
+            window.location.replace(body.handoffUrl);
         } catch (e) {
             fail(FAILED);
         }
