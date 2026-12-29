@@ -3,6 +3,37 @@
 Status as of 28 December 2026. This file lets a new Claude session pick up the
 "ship Campus Clash as a real iOS app" work. Read it top to bottom before acting.
 
+## Working within usage limits
+
+This work runs on a personal account with tight Claude usage limits. Stretching
+it over more days is fine; wasting a session is not.
+
+- **One step per session** (steps 3-7 below). Split steps 4 and 5 into app side
+  and server side. Before ending, update "Where things stand" and "Next actions"
+  so the next session starts from this file, not from the old conversation.
+- **Trust this file.** Don't redo the research or reopen the sources unless a
+  step depends on a fact that may have changed (e.g. before submitting).
+- **No subagents, deep research or multi-agent review** unless asked.
+- **Search, then read a few lines.** Start from the code pointers below. CLAUDE.md
+  lists the large files.
+- **Run only the specs you changed**; the full suite once, before a PR.
+- **Keep build and Simulator output small:** filter logs to errors, and prefer
+  the accessibility tree to screenshots.
+- **Hand over manual work.** Installs, portal clicks, signing, real-phone tests
+  and App Store Connect forms are the owner's to do; give short instructions.
+- **Model:** default to a mid-size model; move up only if login or push stalls.
+
+### Code pointers (checked 28 Dec)
+
+| For | Start at |
+| --- | --- |
+| Auth0 config and session | `server.js`, `const config` through `app.use(auth(config))` |
+| Push storage and routes | `models/schemas/push.js`, `routes/users.js` (`/me/push`) |
+| Push sending | `modules/push-notify.js`, `modules/push-delivery.js` |
+| Push opt-in UI | `public/push-alerts.js` |
+| Profile UI | "Edit your profile" modal in `views/userHome.ejs` |
+| Betting page | link in `views/partials/navbar.ejs`, route `/betting` in `server.js`, `modules/betting-member.js` |
+
 ## Where things stand
 
 | Item | Status |
@@ -34,7 +65,8 @@ the shell at the live site avoids a rewrite. The two real jobs are **login** and
 ## Steps and time estimates
 
 Steps 1-9 get the league on TestFlight. Steps 10-11 are only for the public App
-Store. Waits are Apple's and are not guaranteed.
+Store. Waits are Apple's and are not guaranteed. Work times assume uninterrupted
+sessions; usage limits can stretch the calendar time.
 
 | # | Step | Work | Wait | Needs paid membership? |
 | --- | --- | --- | --- | --- |
@@ -111,8 +143,8 @@ Guidelines last updated 16 Oct 2026.
 | Guideline | Issue for this app | Fix |
 | --- | --- | --- |
 | 4.2 Minimum functionality | A web view of the site is a "repackaged website" | Native push, native sign-in, offline screen, share sheet; explain in review notes. Not guaranteed. |
-| 5.1.1(v) Account deletion | Invite links create accounts; no delete option exists | Add Delete account to the profile page |
-| 5.1.1(i) Privacy policy | No privacy page in the repo | Add `/privacy`, link from profile page and App Store Connect |
+| 5.1.1(v) Account deletion | Invite links create accounts; no delete option exists | Add Delete account to the profile modal (`/profile` only returns JSON) |
+| 5.1.1(i) Privacy policy | No privacy page in the repo | Add `/privacy`, link from the profile modal and App Store Connect |
 | 2.1 Demo account | Invite-only signup | Reviewer account in a demo league with data |
 | Age rating | Betting page (`views/betting.ejs`) shows sportsbook odds/wagers; gambling content rates 18+ | Hide `/betting` inside the iOS app; keep it on the web. Frequent contests alone rate 13+. |
 
