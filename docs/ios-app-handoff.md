@@ -1,0 +1,156 @@
+# iOS app: handoff
+
+Status as of 28 December 2026. This file lets a new Claude session pick up the
+"ship Campus Clash as a real iOS app" work. Read it top to bottom before acting.
+
+## Where things stand
+
+| Item | Status |
+| --- | --- |
+| Research and plan | Done (this file) |
+| Apple Developer Program enrollment | Submitted 28 Dec, individual, **pending Apple's approval** |
+| Xcode 27.3 | Downloading / not yet installed on the build Mac |
+| iOS code in this repo | **None yet.** Nothing in `main` touches iOS, Capacitor or APNs |
+
+### Enrollment note
+
+The Apple Developer iPhone app now says "Enrollment through the Apple Developer
+app is not available for this Apple Account". That is expected while an
+enrollment is already pending. **Do not enroll again** on the website (risk of a
+second $99 charge). If no confirmation email arrives within 24 hours of
+purchase, contact Apple Developer Support with the Enrollment ID from the
+purchase email (https://developer.apple.com/contact/). The real site is
+developer.apple.com (with the dot).
+
+## The plan in one paragraph
+
+Wrap the live site (campusclash.io) in a **Capacitor 9** shell and ship it to the
+league through **TestFlight** first. About **6-8 working days** of build work,
+**$99/year** total cost. A public App Store listing is optional later
+(+1-2 weeks, mostly review rounds). The site is server-rendered EJS, so pointing
+the shell at the live site avoids a rewrite. The two real jobs are **login** and
+**push**; both need native code.
+
+## Steps and time estimates
+
+Steps 1-9 get the league on TestFlight. Steps 10-11 are only for the public App
+Store. Waits are Apple's and are not guaranteed.
+
+| # | Step | Work | Wait | Needs paid membership? |
+| --- | --- | --- | --- | --- |
+| 1 | Enroll in Apple Developer Program (individual) | 30 min | often 1-2 days | - |
+| 2 | Install Xcode 27.x; add the iOS platform + simulator on first launch | 15 min | 1-2 h download | No |
+| 3 | Capacitor 9 shell in a new `ios-app/` folder loading campusclash.io; run in Simulator | 2-3 h | | No |
+| 4 | Login: system-browser sign-in + one-time code handoff (see below) | 1-2 days | | No (Simulator) |
+| 5 | Native push: APNs registration in app, sender on the server | 1-2 days | | **Yes** |
+| 6 | Privacy policy page + in-app account deletion | 4-6 h | | No |
+| 7 | Polish: icon, splash, offline screen, safe areas, hide Betting page in the app | 4-6 h | | No |
+| 8 | Test on a real iPhone: login, push, deep links | 2-3 h | | Yes for push |
+| 9 | Archive + upload from Xcode; external TestFlight group; public link | 1-2 h | beta review of first build, ~1 day | **Yes** |
+| 10 | App Store listing: screenshots, privacy labels, age rating, reviewer demo account | 3-4 h | | Yes |
+| 11 | Submit for App Review; fix + resubmit if rejected | 1-3 h/round | often 1-3 days/round | Yes |
+
+Steps 3, 4, 6 and 7 can start before enrollment is approved.
+
+## Costs
+
+| Item | Cost |
+| --- | --- |
+| Apple Developer Program | $99/year (lapse = app leaves store, TestFlight stops) |
+| Xcode, Capacitor, APNs | $0 |
+| Heroku, MongoDB Atlas, Auth0 | $0 extra (same backend). Confirm the Auth0 plan allows a Native app. |
+
+Individual enrollment lists the personal legal name as seller. Showing "Campus
+Clash" as seller would need a legal entity + free D-U-N-S number.
+
+## Design decisions (and why)
+
+### Shell
+- Capacitor 9 (9.0.0 shipped 30 Nov 2026; 9.2.1 newest as of 22 Dec). Needs
+  Node 24+, Xcode 27+, iOS 16+, Swift Package Manager by default.
+- `server.url` = https://campusclash.io. Capacitor's docs say this "is not
+  intended for use in production". It works, but it is the trade-off for not
+  rewriting the EJS pages.
+- Keep the shell in its own folder (`ios-app/`) so Heroku builds are untouched.
+  Heroku stays on Node 20.x (`package.json` engines); the shell uses the build
+  Mac's newer Node.
+
+### Login (step 4)
+Google's OAuth policy: a developer "must not direct a Google OAuth 2.0
+authorization request to an embedded user-agent". The app's WKWebView is one,
+so Google sign-in breaks inside the app.
+1. Add an Auth0 **Native** application in both tenants (dev and prod).
+2. Open Auth0 login in the system browser sheet with `@capacitor/browser`
+   (Auth0's recommended Capacitor pattern).
+3. Auth0 redirects to a custom URL scheme; `@capacitor/app` catches it.
+4. Server swaps the result for a one-time code; the web view opens
+   `/auth/handoff?code=...` to set the normal `express-openid-connect` session cookie.
+
+Step 4 exists because the system browser sheet does not share cookies with the
+app's WKWebView (Apple developer-forum answers, not Apple docs).
+
+Login today: custom Auth0 login page (`auth/login.html`) with Apple, Google and
+email/password; signup is invite-only. Sign in with Apple already satisfies
+App Review guideline 4.8.
+
+### Push (step 5)
+Web Push does not work inside a WKWebView (Apple DTS engineer, forum thread
+760767). Existing web push keeps working for Safari / Home Screen users.
+1. Enable the Push Notifications capability; add the two AppDelegate hooks from
+   the Capacitor push docs. No Firebase needed on iOS.
+2. Store the APNs device token beside existing web-push subscriptions, tagged `apns`.
+3. One .p8 APNs key from the developer portal (no expiry until revoked).
+4. Send from `modules/push-notify.js` over HTTP/2; refresh the signed provider
+   token no more than every 20 min and at least every 60 min.
+5. Log APNs sends in `pushlogs` like web-push sends.
+
+## App Review traps
+
+Guidelines last updated 16 Oct 2026.
+
+| Guideline | Issue for this app | Fix |
+| --- | --- | --- |
+| 4.2 Minimum functionality | A web view of the site is a "repackaged website" | Native push, native sign-in, offline screen, share sheet; explain in review notes. Not guaranteed. |
+| 5.1.1(v) Account deletion | Invite links create accounts; no delete option exists | Add Delete account to the profile page |
+| 5.1.1(i) Privacy policy | No privacy page in the repo | Add `/privacy`, link from profile page and App Store Connect |
+| 2.1 Demo account | Invite-only signup | Reviewer account in a demo league with data |
+| Age rating | Betting page (`views/betting.ejs`) shows sportsbook odds/wagers; gambling content rates 18+ | Hide `/betting` inside the iOS app; keep it on the web. Frequent contests alone rate 13+. |
+
+## Apple requirements checklist
+
+- [ ] Built with Xcode 26+ / iOS 26 SDK (required since 28 Apr 2026)
+- [ ] Target iOS 13+ (required since 9 Sep 2026)
+- [ ] **From April 2027:** iOS 27 SDK and target iOS 15+ (Apple's
+      https://developer.apple.com/ios/submit/). Capacitor 9 + Xcode 27 meets both.
+- [ ] Xcode 27 needs Apple silicon (M1+) and macOS 26.6+
+- [ ] Age rating questions answered in App Store Connect
+- [ ] Privacy policy URL in App Store Connect + link in the app
+- [ ] Privacy nutrition labels (email, name, push token)
+- [ ] In-app account deletion
+- [ ] Reviewer demo account in review notes
+- [ ] EU: DSA trader-status answer, or leave the EU out of the storefronts
+- [ ] TestFlight: re-upload a build at least every 90 days
+- [ ] Not yet assessed: Apple's 23 Dec 2026 "Age assurance frameworks and updates" news post
+
+## Next actions
+
+1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
+2. Finish installing Xcode 27.x; open it once and add the iOS platform.
+3. Start step 3: scaffold `ios-app/` with Capacitor 9 and run it in the Simulator.
+
+## Sources (checked 8 and 28 Dec 2026)
+
+- Apple Upcoming Requirements: https://developer.apple.com/news/upcoming-requirements/
+- Apple iOS submission (April 2027 rule): https://developer.apple.com/ios/submit/
+- App Review Guidelines: https://developer.apple.com/app-store/review/guidelines/
+- TestFlight: https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/
+- Enrollment and fees: https://developer.apple.com/support/enrollment/ and https://developer.apple.com/programs/enroll/
+- Developer app enrollment: https://developer.apple.com/support/app-account/
+- Age rating values: https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/
+- APNs token auth: https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns
+- Web Push not in WKWebView: https://developer.apple.com/forums/thread/760767
+- System browser vs WKWebView cookies: https://developer.apple.com/forums/thread/774380
+- Capacitor: https://capacitorjs.com/docs/getting-started/environment-setup , https://capacitorjs.com/docs/config , https://capacitorjs.com/docs/apis/push-notifications , https://github.com/ionic-team/capacitor/releases
+- Google OAuth policies: https://developers.google.com/identity/protocols/oauth2/policies
+- Auth0 Capacitor quickstart: https://auth0.com/docs/quickstart/native/ionic-angular
+- Xcode on the Mac App Store: https://apps.apple.com/us/app/xcode/id497799835
