@@ -53,7 +53,8 @@ it over more days is fine; wasting a session is not.
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
 | Step 5, push (app + server) | **Done** (29 Dec): merged (PR 714) and deployed. A test alert arrived on an iPhone 16 Pro and tapping it opened standings (owner-reported) |
-| Shell fixes (part of step 7) | **Merged** (PR 713): links stay in the app, news opens in a sheet, swipe-back, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
+| Shell fixes (part of step 7) | **Merged** (PR 713) and deployed; links, news sheet and swipe-back checked on campusclash.io in the Simulator (29 Dec). Camera needs a real phone |
+| Step 7, polish | **Built** (29 Dec) on branch `claude/ios-polish`: icon, animated splash, offline screen, safe areas, no Betting in the app. Needs merge and deploy |
 
 ### Running the shell
 
@@ -66,10 +67,29 @@ it over more days is fine; wasting a session is not.
 - Bundle ID `io.campusclash.app`. It can't change once registered with an App
   Store Connect upload. Signing with the push capability also registers it in
   the developer account.
-- Icon and splash are still Capacitor's placeholders (step 7).
+- Icon and splash art come from `design/app-icon/make_ios_options.py --export`.
 
 - The app's screen is created in `SceneDelegate.swift` (`ShellViewController`),
   not by `Main.storyboard`.
+
+### Polish (step 7)
+
+- Offline screen: native, in `SceneDelegate.swift`. Shows when a page fails to
+  load for a network reason; **Try again** reloads that page. Checked in the
+  Simulator against a dead local port.
+- Betting: `modules/betting-member.js` treats the app as a non-member, so the
+  nav link and My Team tile go and `/betting` redirects home. Needs a deploy,
+  then a check in the app.
+- Safe areas: the app is forced to dark (light status bar text). `styles.css`
+  insets the body for landscape; check that after a deploy.
+- Icon: a cream letterman block C with the red script C through it (option F in
+  `design/app-icon/ios-options.html`, owner's pick). The web icon is unchanged.
+- Splash: the launch screen is plain navy, then `SplashView` in
+  `SceneDelegate.swift` plays the collision and fades when the first page has
+  loaded or failed (10 s at most). Still under Reduce Motion. Checked in the
+  Simulator from a recording.
+- Before step 10: sportsbook lines also show outside `/betting` (e.g. the team
+  page's next game). Weigh that in the age rating answers.
 
 ### Sign-in endpoints (step 4)
 
@@ -300,7 +320,9 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Step 7 (polish), including the icon: alerts still show Capacitor's placeholder.
+1. Merge and deploy `claude/ios-polish`, then in the app check that Betting is
+   gone from the menu and a team page in landscape clears the notch.
+2. Step 8: real-phone test (login, push, deep links, camera, splash).
 
 ## Sources (checked 8 and 28 Dec 2026)
 

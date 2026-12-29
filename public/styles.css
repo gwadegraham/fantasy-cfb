@@ -197,6 +197,13 @@ body > * { position: relative; z-index: 1; }
     padding-top: calc(env(safe-area-inset-top, 0px) + min(env(safe-area-inset-top, 0px), 12px));
 }
 
+/* Landscape on a notched phone: keep page content out from under the notch.
+   Zero in portrait and wherever there is no inset. */
+body {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+}
+
 .brand-link {
     text-decoration: none;
     color: inherit;

@@ -237,6 +237,9 @@
             btn.addEventListener('click', function (e) { e.preventDefault(); open(); });
         });
 
+        // Swipe-back restores the page as it was left, so don't leave it open.
+        window.addEventListener('pagehide', close);
+
         document.addEventListener('keydown', function (e) {
             // Cmd/Ctrl-K only. A bare "/" is the other common palette binding and
             // is deliberately NOT bound: the draft room has its own always-visible
