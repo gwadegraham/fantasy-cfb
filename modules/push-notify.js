@@ -5,11 +5,12 @@
 // unit-testable without a push service, and so the recipient rules (which are
 // the part that can leak someone else's notifications) are in one auditable file.
 //
-// Delivery is Web Push (VAPID), not APNs: iOS 16.4+ supports it for a PWA the
-// user has added to the home screen, which costs nothing and needs no Apple
-// Developer account or App Store review. The catch that shapes the UI is that
+// Delivery is Web Push (VAPID) for browsers: iOS 16.4+ supports it for a PWA
+// the user has added to the home screen. The catch that shapes the UI is that
 // iOS will not even show a permission prompt to a plain Safari tab — the site
 // must be installed first. public/push-alerts.js is what explains that.
+// The iOS app can't use Web Push, so its devices (kind 'apns') go through
+// modules/apns.js. Either channel works without the other being configured.
 //
 // ---- WHO GETS ONE -----------------------------------------------------------
 // Turning alerts on is the manager's own decision: anyone with a registered
@@ -29,6 +30,7 @@
 // re-subscribing every device when the rollout changes.
 
 const webpush = require('web-push');
+const apns = require('./apns');
 const franchiseRepo = require('./franchise-repo');
 const Game = require('../models/game');
 const { activeSeason } = require('./active-season');
@@ -54,14 +56,19 @@ function vapidConfig() {
     };
 }
 
-function isConfigured() {
+function isWebPushConfigured() {
     const c = vapidConfig();
     return !!(c.publicKey && c.privateKey);
 }
 
+// Can anything be sent at all?
+function isConfigured() {
+    return isWebPushConfigured() || apns.isConfigured();
+}
+
 let vapidApplied = false;
 function applyVapid() {
-    if (vapidApplied || !isConfigured()) return isConfigured();
+    if (vapidApplied || !isWebPushConfigured()) return isWebPushConfigured();
     const c = vapidConfig();
     webpush.setVapidDetails(c.subject, c.publicKey, c.privateKey);
     vapidApplied = true;
@@ -288,12 +295,24 @@ function wantsType(user, type) {
 
 // ---- sending ----------------------------------------------------------------
 
+async function rememberApnsEnv(userId, endpoint, apnsEnv) {
+    try {
+        await franchiseRepo.updateAccount(userId,
+            { $set: { 'pushSubscriptions.$.apnsEnv': apnsEnv } },
+            { filter: { 'pushSubscriptions.endpoint': endpoint } });
+    } catch (e) { /* non-fatal: the next send tries both again */ }
+}
+
 // Push a payload to every device a manager has registered. A subscription the
 // push service rejects as gone (404/410) is deleted — that is the normal end of
 // life for one, e.g. the manager removed the home-screen icon.
 async function sendToUser(user, payload) {
-    if (!applyVapid()) return { sent: 0, pruned: 0 };
-    const subs = user.pushSubscriptions || [];
+    const web = applyVapid();
+    const app = apns.isConfigured();
+    // Only the devices whose channel has its keys, so an unconfigured one is
+    // neither sent to nor logged as a failure.
+    const subs = (user.pushSubscriptions || []).filter(s => s.kind === 'apns' ? app : web);
+    if (!subs.length) return { sent: 0, pruned: 0 };
     let sent = 0;
     const dead = [];
     // One delivery-log row per device (modules/push-delivery.js). `sid` rides
@@ -318,17 +337,25 @@ async function sendToUser(user, payload) {
     for (const { sub, row } of planned) {
         const result = { sendId: row.sendId };
         try {
-            const res = await webpush.sendNotification(
-                { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
-                JSON.stringify(Object.assign({}, payload, { sid: row.sendId }))
-            );
+            const message = Object.assign({}, payload, { sid: row.sendId });
+            let res;
+            if (sub.kind === 'apns') {
+                res = await apns.send(sub.endpoint.slice('apns:'.length), message, { env: sub.apnsEnv });
+                if (res.env !== sub.apnsEnv) await rememberApnsEnv(user._id, sub.endpoint, res.env);
+            } else {
+                res = await webpush.sendNotification(
+                    { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
+                    JSON.stringify(message)
+                );
+            }
             sent++;
             result.status = 'accepted';
             result.statusCode = res && res.statusCode;
         } catch (err) {
             result.statusCode = err && err.statusCode;
             result.error = String((err && (err.body || err.message)) || err).slice(0, 300);
-            if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+            const gone = err && (sub.kind === 'apns' ? err.gone : (err.statusCode === 404 || err.statusCode === 410));
+            if (gone) {
                 dead.push(sub.endpoint);
                 result.status = 'gone';
             } else {
@@ -1171,7 +1198,7 @@ async function alertSections(franchises) {
 // lines, it is correct behaviour on Android and desktop, and it means the
 // finding above is the only thing that needs revisiting if Apple ever changes.
 async function sendTest(userId) {
-    if (!applyVapid()) return { sent: 0, reason: 'VAPID keys not configured' };
+    if (!isConfigured()) return { sent: 0, reason: 'VAPID keys not configured' };
     if (!isAllowedRecipient(userId)) return { sent: 0, reason: 'Alerts are narrowed to other managers right now' };
     const user = await franchiseRepo.byAccountId(userId, { fields: ['pushSubscriptions', 'firstName'] });
     if (!user) return { sent: 0, reason: 'User not found' };
@@ -1197,6 +1224,7 @@ module.exports = {
     alertSections,
     sendTest,
     isConfigured,
+    isWebPushConfigured,
     vapidConfig,
     isAllowedRecipient,
     isRestricted,

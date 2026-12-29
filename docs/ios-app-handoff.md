@@ -31,7 +31,7 @@ it over more days is fine; wasting a session is not.
 | iOS shell config | `ios-app/capacitor.config.json` |
 | App sign-in | `modules/app-auth.js`, `public/app-signin.js` |
 | Push storage and routes | `models/schemas/push.js`, `routes/users.js` (`/me/push`) |
-| Push sending | `modules/push-notify.js`, `modules/push-delivery.js` |
+| Push sending | `modules/push-notify.js`, `modules/push-delivery.js`, `modules/apns.js` (app) |
 | Push opt-in UI | `public/push-alerts.js` |
 | Profile UI | "Edit your profile" modal in `views/userHome.ejs` |
 | Privacy and deletion | `views/privacy.ejs`, `modules/account-deletion.js` |
@@ -52,8 +52,8 @@ it over more days is fine; wasting a session is not.
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
-| Server-side APNs code | None yet |
-| Shell fixes (part of step 7) | Branch `claude/ios-shell-fixes`: links stay in the app, news opens in a sheet, swipe-back, alerts message, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
+| Step 5, push (app + server) | **Code done** (29 Dec) on branch `claude/ios-push`; see "Push in the app". Owner setup done; **no alert has been sent to a device yet** |
+| Shell fixes (part of step 7) | **Merged** (PR 713): links stay in the app, news opens in a sheet, swipe-back, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
 ### Running the shell
 
@@ -64,7 +64,8 @@ it over more days is fine; wasting a session is not.
 - Build `ios-app/ios/App/App.xcodeproj`, scheme `App`. The first build took
   about 8 minutes on the Intel Mac.
 - Bundle ID `io.campusclash.app`. It can't change once registered with an App
-  Store Connect upload, so change it before step 5 if wanted.
+  Store Connect upload. Signing with the push capability also registers it in
+  the developer account.
 - Icon and splash are still Capacitor's placeholders (step 7).
 
 - The app's screen is created in `SceneDelegate.swift` (`ShellViewController`),
@@ -137,6 +138,38 @@ Owner setup and testing (29 Dec):
   left the dev tenant, and the database kept only a "Former Manager" record with
   no email or login, removed from the draft order. It had no league history and
   no photo, so neither of those paths has had a real run.
+
+### Push in the app (step 5)
+
+- App devices live in `pushSubscriptions` beside browser ones: `kind: 'apns'`,
+  `endpoint: 'apns:<token>'`, no keys. Account deletion, "Turn off" and the
+  `pushlogs` delivery log cover them unchanged.
+- `modules/apns.js` sends over HTTP/2 with token auth. It tries production, then
+  sandbox (Xcode builds), and remembers which worked in `apnsEnv`. A token is
+  deleted only on 410, or `BadDeviceToken` from both.
+- `public/push-alerts.js` uses the Capacitor plugin when it runs in the app, and
+  opens the alert's page on tap. A build without the plugin says to update.
+- Registering a phone removes it from any other account.
+- The app posts no delivery receipts, so the admin card shows its sends as
+  unconfirmed and there is no "alerts aren't reaching this phone" banner.
+- `npm install` in `ios-app/` is needed for `@capacitor/push-notifications`.
+- Specs: `tests/Apns.spec.js`, `tests/PushAlertsApp.spec.js`.
+
+Owner setup, done 29 Dec (owner-reported):
+
+- `io.campusclash.app` is registered with Push Notifications, and signing works
+  for an iPhone 16 Pro. The team is set in `project.pbxproj`.
+- The APNs key is Sandbox & Production, and Apple accepted it on both. The `.p8`
+  stays outside the repo.
+- `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` are in `.env` and on Heroku.
+  Optional: `APNS_BUNDLE_ID` (default `io.campusclash.app`), `APNS_ENV=sandbox`
+  to try sandbox first.
+
+Then test (not done): sign in to the app, My Team > Edit your profile > **Turn on
+alerts**, **Send a test**, tap the notification. The app loads campusclash.io, so
+this needs the branch deployed, or `server.url` pointed at a local server. A
+Simulator on this Mac should get a sandbox token (T2 Mac; not verified);
+otherwise it waits for TestFlight (step 9).
 
 ## Two-stage toolchain (decided 28 Dec)
 
@@ -265,7 +298,7 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Step 5 (push). It needs an APNs key from the developer portal.
+1. Merge and deploy PR 714, then test push (see "Push in the app").
 2. Step 7 (polish).
 
 ## Sources (checked 8 and 28 Dec 2026)

@@ -29,6 +29,7 @@ const { selectedLeague, seasonFor } = require('../modules/league-selection');
 const { captainLockMs, captainFocusWeek } = require('../modules/captain');
 const captainWeeks = require('../modules/captain-weeks');
 const { findPoll } = require('../modules/scoring-detectors');
+const apns = require('../modules/apns');
 const { sanitizeSubscription, sanitizePrefs, MAX_SUBSCRIPTIONS } = require('../modules/push-subscription');
 const { DEFAULT_LEAD_MINUTES: CAPTAIN_DEFAULT_LEAD_MINUTES } = require('../modules/captain-reminder');
 const pushNotify = require('../modules/push-notify');
@@ -213,7 +214,9 @@ router.get('/me/push', async (req, res) => {
         // Captain lock only where a league of theirs plays Captain (#557).
         const sections = await pushNotify.alertSections(franchises);
         res.json({
-            configured: pushNotify.isConfigured(),
+            configured: pushNotify.isWebPushConfigured(),
+            // The iOS app's channel, which has its own keys.
+            appConfigured: apns.isConfigured(),
             allowed: recipientOk && playsThisSeason,
             // Why `allowed` is false, so the client does not blame the
             // allowlist for a manager who simply has no roster this season.
@@ -249,6 +252,8 @@ router.post('/me/push', async (req, res) => {
         const ctx = await franchiseRepo.loadForWrite(userId);
         if (!ctx) return res.status(404).json({ message: 'User not found.' });
         const { account } = ctx;
+        // A phone gets the alerts of whoever signed in to the app on it last.
+        if (clean.kind === 'apns') await franchiseRepo.releaseDevice(clean.endpoint, userId);
 
         const subs = (account.pushSubscriptions || []).filter(s => s.endpoint !== clean.endpoint);
         if (subs.length >= MAX_SUBSCRIPTIONS) {

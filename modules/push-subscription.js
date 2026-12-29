@@ -27,11 +27,24 @@ function isKey(value) {
     return typeof value === 'string' && value.length > 0 && value.length <= MAX_KEY;
 }
 
+// The iOS app's APNs device token, as hex. Only ever put in the path of a
+// request to Apple's own hosts, and the pattern keeps it to one path segment.
+const APNS_TOKEN = /^[0-9a-f]{64,200}$/i;
+
 // Normalizes a posted subscription into exactly the fields we store. Throws
 // Error(message) on invalid input -> the route maps to 400.
 function sanitizeSubscription(body, userAgent) {
     const b = body || {};
     const sub = b.subscription || b;
+    const ua = typeof userAgent === 'string' ? userAgent.slice(0, MAX_USER_AGENT) : undefined;
+
+    if (b.apns) {
+        const token = b.apns.token;
+        if (typeof token !== 'string' || !APNS_TOKEN.test(token)) {
+            throw new Error('An app registration needs a device token.');
+        }
+        return { kind: 'apns', endpoint: `apns:${token.toLowerCase()}`, userAgent: ua, createdAt: new Date() };
+    }
 
     if (!isHttpsUrl(sub.endpoint)) {
         throw new Error('A push subscription needs an https endpoint.');
@@ -40,8 +53,6 @@ function sanitizeSubscription(body, userAgent) {
     if (!isKey(keys.p256dh) || !isKey(keys.auth)) {
         throw new Error('A push subscription needs both p256dh and auth keys.');
     }
-
-    const ua = typeof userAgent === 'string' ? userAgent.slice(0, MAX_USER_AGENT) : undefined;
 
     return {
         endpoint: sub.endpoint,

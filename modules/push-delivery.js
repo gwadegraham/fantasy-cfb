@@ -44,6 +44,7 @@ function deviceLabel(ua) {
         : /Macintosh/.test(s) ? 'Mac'
         : /Windows/.test(s) ? 'Windows'
         : 'Browser';
+    if (/CampusClashApp/.test(s)) return `${kind} · App`;
     const named = s.match(/(Edg|Firefox|Chrome|CriOS)\/([\d.]+)/);
     if (named) {
         const name = named[1] === 'Edg' ? 'Edge' : named[1] === 'CriOS' ? 'Chrome' : named[1];

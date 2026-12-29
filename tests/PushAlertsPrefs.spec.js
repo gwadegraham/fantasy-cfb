@@ -441,7 +441,7 @@ describe('the repair on app open', () => {
 });
 
 describe('inside the iOS app', () => {
-    it('says alerts are not there yet instead of asking to install', async () => {
+    it('asks a build without push to update instead of asking to install', async () => {
         document.body.innerHTML = PANEL;
         Object.defineProperty(window.navigator, 'userAgent', { value: IPHONE_UA + ' CampusClashApp', configurable: true });
         // The app's web view has none of the web push APIs.
@@ -453,7 +453,7 @@ describe('inside the iOS app', () => {
         await settle();
 
         const status = document.querySelector('[push-status]').textContent;
-        expect(status).toMatch(/aren’t in the app yet/);
+        expect(status).toMatch(/Update the Campus Clash app/);
         expect(status).not.toMatch(/Add to Home Screen/);
     });
 });

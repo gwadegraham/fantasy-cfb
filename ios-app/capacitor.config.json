@@ -6,6 +6,11 @@
   "ios": {
     "appendUserAgent": "CampusClashApp"
   },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  },
   "server": {
     "url": "https://campusclash.io"
   }

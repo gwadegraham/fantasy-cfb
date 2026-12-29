@@ -776,6 +776,15 @@ async function updateAccount(accountId, update, { filter } = {}) {
     return Model.updateOne(Object.assign({ _id: accountId }, filter || {}), update);
 }
 
+// Take one push device away from every other account. A phone's app token stays
+// the same whoever signs in, so without this the last person keeps ringing it.
+async function releaseDevice(endpoint, exceptAccountId) {
+    return Account.updateMany(
+        { _id: { $ne: exceptAccountId }, 'pushSubscriptions.endpoint': endpoint },
+        { $pull: { pushSubscriptions: { endpoint } } }
+    );
+}
+
 // The same for FRANCHISE-side fields.
 //
 // `filter` exists for one caller and is load-bearing for it: routes/scores.js
@@ -989,6 +998,6 @@ module.exports = {
     toUserShape, byLeagueAndSeason, bySeason, byAccountId, byLeagueAndSeasonForAccount, byLeague, byIds, all, leaguesFor, seasonsByLeague, hydrate, findManagers, anyFranchise,
     usedColors, asProjection, seasonScopedProjection, keepOnly, franchiseSideOf,
     projectionManagers, h2hManagers, leaguesWithSeason,
-    loadForWrite, saveBoth, pinInheritedAvatars, updateAccount, updateFranchise, createManager, addFranchise, rosteredForWrite,
+    loadForWrite, saveBoth, pinInheritedAvatars, updateAccount, releaseDevice, updateFranchise, createManager, addFranchise, rosteredForWrite,
     ACCOUNT_FIELDS, FRANCHISE_FIELDS, LIST_ACCOUNT_FIELDS, LIST_FRANCHISE_FIELDS, AVATAR_OVERRIDE
 };
