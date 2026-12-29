@@ -8,11 +8,13 @@
 // clock, and per side { id, points, lineScores }. There is no possession or
 // last-play detail, unlike football's.
 //
-// ⚠️ UNVERIFIED AGAINST A LIVE GAME as of Oct 2026 — the endpoint returns []
-// out of season. The shape is the spec's; whether its `id` is the same id
-// /games returns (the one our rows carry) is assumed, not observed. The poll
-// reports how many scoreboard rows matched a stored game, so a mismatch shows
-// up as "0 of 140 matched" on the first night rather than as silence.
+// Its `id` IS the id /games returns (the one our rows carry): observed in
+// prod, e.g. 121 of 121 rows matched on 17 Dec 2026. What is NOT guaranteed is
+// that the two feeds agree on a game's TEAMS. Three games in Nov–Dec 2026
+// matched an id but not its teams and were skipped all night: no live score,
+// no alerts, scored a day late. Their rows were never captured, so the cause
+// is unknown. Each mismatch now names the game and both team pairs
+// (`mismatches`), so the next one shows what disagreed.
 
 const HoopsGame = require('../models/hoopsGame');
 const HoopsTeam = require('../models/hoopsTeam');
@@ -87,12 +89,6 @@ function updateFor(row, stored) {
     return changedOnly(set, stored);
 }
 
-// Apply a scoreboard payload to the stored games. Returns what changed,
-// which games went final on this pass (with the week they belong to, for the
-// completion batch), and the push-alert events this pass produced, keyed by
-// game id (modules/hoops-score-events.js).
-//
-// `espn` (Map<espnEventId, event>, from modules/hoops-espn-scoreboard.js) lays
 // Each stored game's teams' ESPN ids, keyed `${season}:${teamId}` — what lets
 // the ESPN overlay match sides by team rather than by ESPN's home/away.
 async function espnTeamIds(games) {
@@ -104,15 +100,35 @@ async function espnTeamIds(games) {
     return new Map(teams.filter(t => t.sourceId != null).map(t => [`${t.season}:${t.id}`, String(t.sourceId)]));
 }
 
+// The row with home and away exchanged: each side's id, points and half
+// scores travel with their own team.
+function flipSides(row) {
+    return Object.assign({}, row, { homeTeam: row.awayTeam, awayTeam: row.homeTeam });
+}
+
+// "Villanova (338) @ Saint Joseph's (251)", for a mismatch message. Ids are
+// taken as sent: a missing one reads "?", not the 0 that Number(null) makes.
+function pairLabel(awayName, awayId, homeName, homeId) {
+    const side = (name, id) => `${name || '?'} (${id == null || id === '' ? '?' : id})`;
+    return `${side(awayName, awayId)} @ ${side(homeName, homeId)}`;
+}
+
+// Apply a scoreboard payload to the stored games. Returns what changed,
+// which games went final on this pass (with the week they belong to, for the
+// completion batch), and the push-alert events this pass produced, keyed by
+// game id (modules/hoops-score-events.js). `swapped` counts rows written after
+// a home/away flip; `mismatches` names each row skipped for its teams.
+//
+// `espn` (Map<espnEventId, event>, from modules/hoops-espn-scoreboard.js) lays
 // ESPN's fresher running score and clock over each matched row, keyed by the
 // stored game's sourceId; `fromEspn` counts the rows it changed.
 async function applyScoreboard(rows, { espn = null } = {}) {
     const list = (rows || []).filter(r => r && r.id != null);
-    if (!list.length) return { rows: 0, matched: 0, mismatched: 0, updated: 0, fromEspn: 0, newlyFinal: [], events: {} };
+    if (!list.length) return { rows: 0, matched: 0, mismatched: 0, mismatches: [], swapped: 0, updated: 0, fromEspn: 0, newlyFinal: [], events: {} };
     const ids = list.map(r => Number(r.id));
     const stored = await HoopsGame.find({ id: { $in: ids } }, {
-        id: 1, sourceId: 1, status: 1, week: 1, season: 1, seasonType: 1, homeTeamId: 1, awayTeamId: 1, homePoints: 1, awayPoints: 1,
-        homePeriodPoints: 1, awayPeriodPoints: 1, period: 1, clock: 1, homeWinner: 1, awayWinner: 1, _id: 0
+        id: 1, sourceId: 1, status: 1, week: 1, season: 1, seasonType: 1, homeTeamId: 1, awayTeamId: 1, homeTeam: 1, awayTeam: 1,
+        homePoints: 1, awayPoints: 1, homePeriodPoints: 1, awayPeriodPoints: 1, period: 1, clock: 1, homeWinner: 1, awayWinner: 1, _id: 0
     }).lean();
     const byId = new Map(stored.map(g => [Number(g.id), g]));
     const espnIds = espn && espn.size ? await espnTeamIds(stored.filter(g => g.sourceId != null && espn.has(String(g.sourceId)))) : null;
@@ -120,26 +136,51 @@ async function applyScoreboard(rows, { espn = null } = {}) {
     const ops = [];
     const newlyFinal = [];
     const events = {};
-    let mismatched = 0;
+    const mismatches = [];
+    let swapped = 0;
     let fromEspn = 0;
     for (const cbbdRow of list) {
         let row = cbbdRow;
         const prev = byId.get(Number(row.id));
         if (!prev) continue;
-        // The id is assumed to be /games' id (unverified until a real game
-        // night); the two TEAMS are what make it this game. A row whose teams
-        // disagree is never written — a partial id collision would otherwise
+        // The two TEAMS are what make a row this game. A row whose teams
+        // disagree is never written: a partial id collision would otherwise
         // put live points and a final on somebody else's game, silently.
+        // The same two teams with home and away the other way round are
+        // still this game, so the row is flipped to the stored orientation.
         const home = Number(row.homeTeam && row.homeTeam.id);
         const away = Number(row.awayTeam && row.awayTeam.id);
-        if (home !== Number(prev.homeTeamId) || away !== Number(prev.awayTeamId)) { mismatched++; continue; }
+        const storedHome = Number(prev.homeTeamId);
+        const storedAway = Number(prev.awayTeamId);
+        // A missing id is unknown, not team 0 (Number(null) is 0): the swap
+        // needs all four ids actually present, or it could "match" on one team.
+        const known = [row.homeTeam && row.homeTeam.id, row.awayTeam && row.awayTeam.id, prev.homeTeamId, prev.awayTeamId]
+            .every(v => v != null && v !== '');
+        const isSwapped = known && home === storedAway && away === storedHome && home !== away;
+        if (isSwapped) {
+            row = flipSides(row);
+            swapped++;
+        } else if (home !== storedHome || away !== storedAway) {
+            mismatches.push({
+                id: Number(row.id),
+                scoreboard: pairLabel(row.awayTeam && row.awayTeam.location, row.awayTeam && row.awayTeam.id,
+                    row.homeTeam && row.homeTeam.location, row.homeTeam && row.homeTeam.id),
+                stored: pairLabel(prev.awayTeam, prev.awayTeamId, prev.homeTeam, prev.homeTeamId)
+            });
+            continue;
+        }
+        const base = row;
         if (espn && prev.sourceId != null) {
             const ids = espnIds && { home: espnIds.get(`${prev.season}:${prev.homeTeamId}`), away: espnIds.get(`${prev.season}:${prev.awayTeamId}`) };
-            row = espnBoard.overlay(row, espn.get(String(prev.sourceId)), ids);
+            // Without both teams' ESPN ids the overlay falls back to ESPN's
+            // own home and away. A swapped row is a game the feeds already
+            // disagree on sides for, so it gets ESPN only when both ids pin it.
+            const pinned = !!(ids && ids.home != null && ids.away != null);
+            if (!isSwapped || pinned) row = espnBoard.overlay(row, espn.get(String(prev.sourceId)), ids);
         }
         const set = updateFor(row, prev);
         if (!set) continue;
-        if (row !== cbbdRow) fromEspn++;
+        if (row !== base) fromEspn++;
         ops.push({ updateOne: { filter: { id: Number(row.id) }, update: { $set: set } } });
         const detected = detectHoopsEvents(prev, Object.assign({}, prev, set));
         if (detected.length) events[Number(row.id)] = detected;
@@ -154,7 +195,7 @@ async function applyScoreboard(rows, { espn = null } = {}) {
         }
     }
     if (ops.length) await HoopsGame.bulkWrite(ops, { ordered: false });
-    return { rows: list.length, matched: byId.size - mismatched, mismatched, updated: ops.length, fromEspn, newlyFinal, events };
+    return { rows: list.length, matched: byId.size - mismatches.length, mismatched: mismatches.length, mismatches, swapped, updated: ops.length, fromEspn, newlyFinal, events };
 }
 
 module.exports = { applyScoreboard, updateFor, behindStored };
