@@ -319,8 +319,11 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Step 8: real-phone test (login, push, deep links, camera, splash) with a new
-   build from Xcode.
+1. Step 8, real phone: login, push, deep links and camera work (owner-reported,
+   29 Dec). Open: notifications still showed Capacitor's placeholder icon, likely
+   iOS's icon cache (delete the app, restart the phone, reinstall). The splash is
+   not yet reported.
+2. Step 9: archive, upload and set up TestFlight.
 
 ## Sources (checked 8 and 28 Dec 2026)
 
