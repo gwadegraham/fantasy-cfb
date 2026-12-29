@@ -29,6 +29,7 @@ it over more days is fine; wasting a session is not.
 | --- | --- |
 | Auth0 config and session | `server.js`, `const config` through `app.use(auth(config))` |
 | iOS shell config | `ios-app/capacitor.config.json` |
+| App sign-in | `modules/app-auth.js`, `public/app-signin.js` |
 | Push storage and routes | `models/schemas/push.js`, `routes/users.js` (`/me/push`) |
 | Push sending | `modules/push-notify.js`, `modules/push-delivery.js` |
 | Push opt-in UI | `public/push-alerts.js` |
@@ -45,23 +46,25 @@ it over more days is fine; wasting a session is not.
 | Xcode 26.6 | Installed and selected (28 Dec). iOS 26.5 Simulator runtime ready |
 | Test iPhone | iOS 27.2.1 |
 | Step 3, the shell | **Done** (28 Dec): Capacitor 8.7.2 in `ios-app/`, builds and runs in the iPhone 17 Simulator |
-| Login in the shell | Doesn't work yet: the Auth0 page opens in Safari, outside the app (step 4) |
-| Step 4, server side | Written (28 Dec): `modules/app-auth.js`, `tests/AppAuth.spec.js` (17 passing) |
+| Login in the shell | Works in the Simulator against a local server (28 Dec): sign in and sign out. **Not on campusclash.io until the app side is merged and deployed** |
+| Step 4, server side | **Done**, merged (PR 708) |
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
-| Step 4, app side | Not started |
+| Step 4, app side | **Written and tested** (28 Dec), branch `claude/ios-app-signin`; not merged |
 | Server-side APNs code | None yet |
 
 ### Running the shell
 
 - `npm install` then `npm run sync` in `ios-app/`; rerun `sync` after editing
   `capacitor.config.json`. Uses Swift Package Manager, so no CocoaPods.
+- To test against a local server, set `server.url` to `http://localhost:3000`,
+  `sync`, build, and **put it back to https://campusclash.io before committing**.
 - Build `ios-app/ios/App/App.xcodeproj`, scheme `App`. The first build took
   about 8 minutes on the Intel Mac.
 - Bundle ID `io.campusclash.app`. It can't change once registered with an App
   Store Connect upload, so change it before step 5 if wanted.
 - Icon and splash are still Capacitor's placeholders (step 7).
 
-### Sign-in endpoints (step 4, server side)
+### Sign-in endpoints (step 4)
 
 1. `GET /auth/app/config` returns `authorizeUrl`, `clientId`, `redirectUri`
    (`io.campusclash.app://callback`) and `scope`.
@@ -86,15 +89,24 @@ All of these answer 404 until `AUTH0_NATIVE_CLIENT_ID` is set.
 5. Actions > "Post Login Add Metadata": make sure it doesn't skip this client ID.
 6. Set `AUTH0_NATIVE_CLIENT_ID` in `.env` (dev) and in Heroku config vars (prod).
 
-### App side still to do (step 4)
+### App side (step 4)
 
-- A way to start sign-in inside the app: today `/` and `/login` leave for Safari.
-- The flow above, registering the `io.campusclash.app` URL scheme.
-- Logout: `/logout` also leaves for Safari, and the system browser keeps its
-  own Auth0 session.
+- The shell adds `CampusClashApp` to its user agent. For that web view only,
+  `/login` and `/logout` redirect to `/auth/app/signin` and `/auth/app/signout`
+  (`appEntry()`, mounted before the Auth0 router). Browsers are unaffected.
+- `public/app-signin.js` runs the flow above with `@capacitor/browser` and
+  `@capacitor/app`. The URL scheme is in `Info.plist`.
+- Sign-out ends the web view session, then opens Auth0's `/v2/logout` in the
+  sheet so the next sign-in asks again.
+- Specs: `tests/AppAuth.spec.js`, `tests/AppSignInPage.spec.js`.
+
+Still open:
+
 - Invite links still open and are claimed in Safari; check that is acceptable.
 - Sessions use the library default (1 day idle, 7 days at most). Decide whether
   that is too short for an app.
+- Not checked on a real iPhone (step 8). Only one sign-in method was tried in the
+  Simulator, so try Apple, Google and email/password there.
 
 ### Enrollment note
 
@@ -234,9 +246,10 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Commit and merge the server side, so it deploys.
-3. Step 4, app side. `/` runs `location.replace("/login")`, which redirects to
-   Auth0; Capacitor sends that off-site URL to Safari.
+2. Merge the step 4 app side so it deploys, then rebuild the shell and sign in
+   once against campusclash.io (prod Auth0 tenant).
+3. Then step 6 (privacy page + account deletion), which doesn't need the paid
+   membership. Step 5 (push) does.
 
 ## Sources (checked 8 and 28 Dec 2026)
 

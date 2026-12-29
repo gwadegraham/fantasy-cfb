@@ -84,6 +84,11 @@ const config = {
 // catalog in the locals middleware below.
 app.locals.leagues = leagueCatalog.DEFAULTS;
 
+// The iOS app's web view gets its own sign-in and sign-out pages, so this has
+// to come before the auth router takes /login and /logout.
+const appAuth = require('./modules/app-auth');
+app.use(appAuth.appEntry());
+
 // auth router attaches /login, /logout, and /callback routes to the baseURL
 app.use(auth(config));
 
@@ -107,7 +112,7 @@ require('./modules/app-icon').mount(app);
 // The iOS app's sign-in endpoints (/auth/app/*, /auth/handoff). Ahead of the
 // invite bind and the identity guard, so whatever session the web view already
 // holds cannot block signing in again.
-require('./modules/app-auth').mount(app);
+appAuth.mount(app);
 
 // Claim a commissioner invite. Must sit BETWEEN the auth router (so there is a
 // session to read) and the identity guard below — an invitee has no franchise

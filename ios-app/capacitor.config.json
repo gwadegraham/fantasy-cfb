@@ -3,6 +3,9 @@
   "appName": "Campus Clash",
   "webDir": "www",
   "backgroundColor": "#101322",
+  "ios": {
+    "appendUserAgent": "CampusClashApp"
+  },
   "server": {
     "url": "https://campusclash.io"
   }
