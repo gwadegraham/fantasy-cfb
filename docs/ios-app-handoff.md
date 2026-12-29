@@ -46,7 +46,10 @@ it over more days is fine; wasting a session is not.
 | Test iPhone | iOS 27.2.1 |
 | Step 3, the shell | **Done** (28 Dec): Capacitor 8.7.2 in `ios-app/`, builds and runs in the iPhone 17 Simulator |
 | Login in the shell | Doesn't work yet: the Auth0 page opens in Safari, outside the app (step 4) |
-| Server-side iOS / APNs code | None yet |
+| Step 4, server side | Written (28 Dec): `modules/app-auth.js`, `tests/AppAuth.spec.js` (17 passing) |
+| Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
+| Step 4, app side | Not started |
+| Server-side APNs code | None yet |
 
 ### Running the shell
 
@@ -57,6 +60,41 @@ it over more days is fine; wasting a session is not.
 - Bundle ID `io.campusclash.app`. It can't change once registered with an App
   Store Connect upload, so change it before step 5 if wanted.
 - Icon and splash are still Capacitor's placeholders (step 7).
+
+### Sign-in endpoints (step 4, server side)
+
+1. `GET /auth/app/config` returns `authorizeUrl`, `clientId`, `redirectUri`
+   (`io.campusclash.app://callback`) and `scope`.
+2. The app makes a PKCE verifier, S256 challenge and `state`, and opens
+   `authorizeUrl` with `response_type=code` in `@capacitor/browser`.
+3. `@capacitor/app` catches the redirect. The app checks `state`.
+4. The **web view** (not native code, because of the cookie) sends JSON
+   `{ code, codeVerifier }` to `POST /auth/app/exchange` and gets `handoffUrl`.
+5. The web view opens `handoffUrl`: lands on `/standings` signed in, or on `/`
+   if refused. The code works once, for 60 seconds.
+
+All of these answer 404 until `AUTH0_NATIVE_CLIENT_ID` is set.
+
+### Auth0 setup (owner, in both the dev and prod tenants)
+
+1. Applications > Create Application > **Native**.
+2. Allowed Callback URLs: `io.campusclash.app://callback`.
+   Allowed Logout URLs: `io.campusclash.app://logout`.
+3. Connections tab: enable the same ones as the web app (Apple, Google,
+   Username-Password-Authentication).
+4. Advanced > Grant Types: Authorization Code must be on.
+5. Actions > "Post Login Add Metadata": make sure it doesn't skip this client ID.
+6. Set `AUTH0_NATIVE_CLIENT_ID` in `.env` (dev) and in Heroku config vars (prod).
+
+### App side still to do (step 4)
+
+- A way to start sign-in inside the app: today `/` and `/login` leave for Safari.
+- The flow above, registering the `io.campusclash.app` URL scheme.
+- Logout: `/logout` also leaves for Safari, and the system browser keeps its
+  own Auth0 session.
+- Invite links still open and are claimed in Safari; check that is acceptable.
+- Sessions use the library default (1 day idle, 7 days at most). Decide whether
+  that is too short for an app.
 
 ### Enrollment note
 
@@ -196,9 +234,9 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Step 4, server side first, then app side in a later session. `/` runs
-   `location.replace("/login")`, which redirects to Auth0; Capacitor sends that
-   off-site URL to Safari.
+2. Commit and merge the server side, so it deploys.
+3. Step 4, app side. `/` runs `location.replace("/login")`, which redirects to
+   Auth0; Capacitor sends that off-site URL to Safari.
 
 ## Sources (checked 8 and 28 Dec 2026)
 

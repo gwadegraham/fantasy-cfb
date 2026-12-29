@@ -32,6 +32,7 @@ npm run devStart       # nodemon server.js  (http://localhost:3000)
 | `YEAR` | Current season |
 | `AUTH_SECRET` | Long random string; signs the session cookie **and** draft socket tokens |
 | `CLIENT_ID` / `ISSUER_BASE_URL` | Auth0 application settings |
+| `AUTH0_NATIVE_CLIENT_ID` | Auth0 Native application for iOS app sign-in; unset turns it off |
 | `CFBD_API_KEY` | CollegeFootballData API key |
 | `INTERNAL_API_TOKEN` | Shared secret so scheduled jobs / scoring can call the app's own API. Must match on the web host **and** wherever the jobs run |
 | `GMAIL_USER` / `GMAIL_APP_PASSWORD` | Sender for job status emails (jobs only) |

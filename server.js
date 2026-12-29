@@ -104,6 +104,11 @@ app.use((req, res, next) => {
 // links, and a per-visitor /manifest.json that shadows public/manifest.json.
 require('./modules/app-icon').mount(app);
 
+// The iOS app's sign-in endpoints (/auth/app/*, /auth/handoff). Ahead of the
+// invite bind and the identity guard, so whatever session the web view already
+// holds cannot block signing in again.
+require('./modules/app-auth').mount(app);
+
 // Claim a commissioner invite. Must sit BETWEEN the auth router (so there is a
 // session to read) and the identity guard below — an invitee has no franchise
 // pointer yet, which is precisely what the guard 403s on, so binding has to
