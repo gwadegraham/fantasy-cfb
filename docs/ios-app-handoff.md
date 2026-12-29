@@ -46,10 +46,10 @@ it over more days is fine; wasting a session is not.
 | Xcode 26.6 | Installed and selected (28 Dec). iOS 26.5 Simulator runtime ready |
 | Test iPhone | iOS 27.2.1 |
 | Step 3, the shell | **Done** (28 Dec): Capacitor 8.7.2 in `ios-app/`, builds and runs in the iPhone 17 Simulator |
-| Login in the shell | Works in the Simulator against a local server (28 Dec): sign in and sign out. **Not on campusclash.io until the app side is merged and deployed** |
+| Login in the shell | Works in the Simulator: sign in and out against a local server, and sign in against campusclash.io (28 Dec) |
 | Step 4, server side | **Done**, merged (PR 708) |
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
-| Step 4, app side | **Written and tested** (28 Dec), branch `claude/ios-app-signin`; not merged |
+| Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Server-side APNs code | None yet |
 
 ### Running the shell
@@ -246,9 +246,7 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Merge the step 4 app side so it deploys, then rebuild the shell and sign in
-   once against campusclash.io (prod Auth0 tenant).
-3. Then step 6 (privacy page + account deletion), which doesn't need the paid
+2. Step 6 (privacy page + account deletion), which doesn't need the paid
    membership. Step 5 (push) does.
 
 ## Sources (checked 8 and 28 Dec 2026)
