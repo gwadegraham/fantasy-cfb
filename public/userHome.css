@@ -1055,3 +1055,12 @@ body.uh-drawer-open { overflow: hidden; }
 .cap-status-nm { font-weight: 700; font-size: 1rem; color: var(--cc-text); }
 .cap-status-sub { font-size: 0.78rem; color: var(--cc-muted); }
 .cap-lock.cap-prev { margin-bottom: 0.5em; }
+
+/* Privacy link and account deletion, at the foot of the profile editor. */
+.account-zone { margin-top: 1.25em; padding-top: 0.9em; border-top: 1px solid var(--cc-border); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5em; font-size: 0.82rem; }
+.account-zone a, .account-delete-link { color: var(--cc-muted); }
+.account-delete-link { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.account-delete { flex-basis: 100%; color: var(--cc-muted); }
+.account-delete[hidden] { display: none; }
+.account-delete-confirm { font: inherit; border-radius: 8px; padding: 8px 16px; cursor: pointer; border: 1px solid var(--cc-accent); background: var(--cc-accent); color: #fff; }
+.account-delete-confirm:disabled { opacity: 0.45; cursor: default; }

@@ -444,8 +444,8 @@ app.get('/invite/:token', async (req, res, next) => {
             });
         }
 
-        const user = await franchiseRepo.byAccountId(claim.userId, { fields: ['firstName', 'league'] });
-        if (!user) {
+        const user = await franchiseRepo.byAccountId(claim.userId, { fields: ['firstName', 'league', 'deletedAt'] });
+        if (!user || user.deletedAt) {
             return res.status(404).render('invite', {
                 ok: false,
                 heading: 'This invite link isn’t valid',
@@ -521,6 +521,11 @@ app.get('/', (req, res) => {
         // follow the redirect and land on Auth0, which has no OG tags of ours.
         res.type('html').send(rootSharePage.html());
     }
+});
+
+// Public: App Store Connect links here, and so does the profile editor.
+app.get('/privacy', (req, res) => {
+    res.render('privacy', { contactEmail: process.env.PRIVACY_CONTACT_EMAIL || '' });
 });
 
 app.get('/valentine', (req, res) => {
@@ -818,6 +823,8 @@ app.use(['/users', '/draft', '/scoring-config', '/leagues'], (req, res, next) =>
     // Self-service profile edit is scoped to the caller's own record (identity
     // comes from the session in the handler), so it doesn't need commissioner.
     if (req.method === 'PATCH' && (req.path === '/me/profile' || req.path === '/me/captain')) return next();
+    // Deleting your own account is self-scoped too.
+    if (req.method === 'DELETE' && req.path === '/me/account') return next();
     // Game-day push alerts are self-scoped the same way: the handler resolves
     // the subscriber from the session, so a manager can only register, mute or
     // remove their OWN devices. Note POST/DELETE here are registrations, not

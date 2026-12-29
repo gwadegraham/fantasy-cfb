@@ -2006,6 +2006,7 @@ function setupEditModal(data, season, franchiseEditable) {
 
     btn.addEventListener('click', open);
     cancelBtn.addEventListener('click', close);
+    wireAccountDeletion();
 
     // Arriving from the first-login onboarding nudge opens the editor straight away.
     if (new URLSearchParams(window.location.search).get('setup') === '1') open();
@@ -2060,6 +2061,44 @@ function setupEditModal(data, season, franchiseEditable) {
             showError(e.message || 'Save failed.');
         } finally {
             saveBtn.disabled = false;
+        }
+    });
+}
+
+// "Delete account" at the foot of the profile editor. Typing DELETE arms the
+// button; afterwards /logout ends the session (in the iOS app too).
+function wireAccountDeletion() {
+    const opener = document.querySelector('[account-delete-open]');
+    if (!opener) return;
+    const panel = document.querySelector('[account-delete-panel]');
+    const input = document.querySelector('[account-delete-input]');
+    const confirmBtn = document.querySelector('[account-delete-confirm]');
+    const errorEl = document.querySelector('[account-delete-error]');
+    const typed = () => input.value.trim().toUpperCase() === 'DELETE';
+
+    opener.addEventListener('click', () => {
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) input.focus();
+    });
+    input.addEventListener('input', () => { confirmBtn.disabled = !typed(); });
+    confirmBtn.addEventListener('click', async () => {
+        if (!typed()) return;
+        confirmBtn.disabled = true;
+        errorEl.hidden = true;
+        try {
+            const res = await fetch('/users/me/account', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ confirm: 'DELETE' })
+            });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(out.message || 'Could not delete your account.');
+            try { window.localStorage.clear(); window.sessionStorage.clear(); } catch (e) { /* private window */ }
+            window.location.assign('/logout');
+        } catch (e) {
+            errorEl.textContent = e.message;
+            errorEl.hidden = false;
+            confirmBtn.disabled = false;
         }
     });
 }

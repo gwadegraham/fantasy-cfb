@@ -33,6 +33,7 @@ npm run devStart       # nodemon server.js  (http://localhost:3000)
 | `AUTH_SECRET` | Long random string; signs the session cookie **and** draft socket tokens |
 | `CLIENT_ID` / `ISSUER_BASE_URL` | Auth0 application settings |
 | `AUTH0_NATIVE_CLIENT_ID` | Auth0 Native application for iOS app sign-in; unset turns it off |
+| `PRIVACY_CONTACT_EMAIL` | Contact address shown on `/privacy` |
 | `CFBD_API_KEY` | CollegeFootballData API key |
 | `INTERNAL_API_TOKEN` | Shared secret so scheduled jobs / scoring can call the app's own API. Must match on the web host **and** wherever the jobs run |
 | `GMAIL_USER` / `GMAIL_APP_PASSWORD` | Sender for job status emails (jobs only) |
@@ -97,6 +98,8 @@ and narrower than the friction it bought. See the note in
 `modules/invite-bind.js` before adding it back.
 
 Requires `AUTH0_M2M_CLIENT_ID` / `AUTH0_M2M_CLIENT_SECRET` (see `.env.example`).
+Deleting an account (profile editor) uses the same application, which also needs
+the `read:users` and `delete:users` scopes.
 Inviting works mid-season; *creating* a new player is locked once games have
 been scored, since they'd start with an empty roster — admins can override.
 

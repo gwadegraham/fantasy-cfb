@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" data-sport="<%= (typeof viewerSport !== 'undefined' && viewerSport) || 'football' %>">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Privacy policy — Campus Clash</title>
+    <%# Standalone, like invite.ejs: it has to render for logged-out visitors, so
+        no navbar partial. %>
+    <link href="/styles.css" rel="stylesheet">
+    <%- include('partials/favicons') %>
+    <meta name="theme-color" content="#101322" />
+    <style>
+        .privacy { max-width: 42rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; line-height: 1.6; text-align: left; }
+        .privacy h1 { font-size: 1.7rem; margin: 0 0 0.25rem; }
+        .privacy h2 { font-size: 1.1rem; margin: 1.75rem 0 0.5rem; }
+        .privacy a { text-decoration: underline; }
+        .privacy .effective { color: var(--cc-muted); font-size: 0.9rem; }
+    </style>
+</head>
+
+<body>
+    <main class="privacy">
+        <p><a href="/">&larr; Campus Clash</a></p>
+        <h1>Privacy policy</h1>
+        <p class="effective">Effective December 28, 2026</p>
+
+        <p>Campus Clash is a private, invite-only fantasy college football and basketball game, run by an individual, Garrett Graham. This policy covers campusclash.io and the Campus Clash iOS app.</p>
+
+        <h2>What we collect</h2>
+        <ul>
+            <li><b>Account details:</b> your name, email address and sign-in identifier. If you sign in with Apple or Google, we receive what they share, which may include your name, email and picture. Passwords are handled by Auth0; Campus Clash never stores them.</li>
+            <li><b>What you add:</b> team names, a profile photo and a color.</li>
+            <li><b>Game activity:</b> your rosters, draft picks, captain picks, scores and any betting-tracker entries.</li>
+            <li><b>Notifications, if you turn them on:</b> your device&rsquo;s notification address, a description of the device, your alert choices, and a record of what was sent, received and opened.</li>
+            <li><b>Technical records:</b> server logs, which can include your email address and the pages requested, and a log of league management actions.</li>
+        </ul>
+
+        <h2>How we use it</h2>
+        <p>Only to run the game, sign you in, send the alerts you asked for and fix problems. We don&rsquo;t sell your information, show ads or use analytics or tracking tools.</p>
+
+        <h2>Who can see it</h2>
+        <p>Other league members see your name, team name, photo, rosters, picks and scores. Commissioners and the site operator can also see your email address and sign-in status.</p>
+
+        <h2>Services we rely on</h2>
+        <p>Heroku (hosting), MongoDB Atlas (database), Auth0 (sign-in), Cloudinary (profile photos), and Apple, Google or your browser&rsquo;s maker (notifications). Pages also load fonts and code libraries from Google, cdnjs and jsDelivr, which receive your IP address when they do.</p>
+
+        <h2>Cookies and device storage</h2>
+        <p>Used to keep you signed in, handle invites and remember choices such as your league and week.</p>
+
+        <h2>How long we keep it</h2>
+        <p>We keep your account until you delete it. Notification delivery records expire after 60 days, and records of notification setting changes after one year.</p>
+
+        <h2>Deleting your account</h2>
+        <p>Open <b>My Team &rarr; Edit your profile &rarr; Delete account</b>. This removes your sign-in, email, photo, team names and notification data. League results stay so other members&rsquo; records remain correct, shown as &ldquo;Former manager&rdquo;. A photo you uploaded is erased from our image host within 30 days. Server logs and development copies of the database may hold older information for a short time.</p>
+
+        <h2>Children</h2>
+        <p>Campus Clash is not directed at children under 13.</p>
+
+        <h2>Changes and contact</h2>
+        <p>We&rsquo;ll post any changes on this page.
+        <% if (contactEmail) { %>
+        Questions or requests: <a href="mailto:<%= contactEmail %>"><%= contactEmail %></a>.
+        <% } else { %>
+        For questions or requests, contact your league commissioner.
+        <% } %>
+        </p>
+    </main>
+</body>
+
+</html>

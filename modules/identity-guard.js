@@ -35,6 +35,7 @@ function decideIdentity({ userId, tokenEmail, record, lookupError }) {
     if (lookupError) return { ok: true,  reason: 'lookup-error' };   // DB hiccup: don't lock people out
     if (!userId)     return { ok: false, reason: 'no-pointer' };     // login not linked to any franchise
     if (!record)     return { ok: false, reason: 'no-record' };      // pointer resolves to a deleted/missing user
+    if (record.deletedAt) return { ok: false, reason: 'deleted' };    // a session that outlived its account
     if (!record.email)   return { ok: true, reason: 'unverifiable' };// record has no email to compare — allow + warn
     if (!tokenEmail)     return { ok: true, reason: 'no-token-email' };// login carried no email — allow + warn
     if (norm(tokenEmail) === norm(record.email)) return { ok: true, reason: 'match' };
@@ -45,7 +46,7 @@ const ALLOW_EXT = /\.(?:css|js|mjs|map|png|jpe?g|svg|ico|webp|gif|woff2?|ttf|jso
 // Public / asset paths that should never be gated even for an authenticated,
 // mismatched session (the block page is self-contained, but these keep other
 // tabs and the public marketing page from throwing 403s).
-const ALLOW_PATH = new Set(['/season-preview', '/hardwood', '/install', '/favicon.ico', '/profile']);
+const ALLOW_PATH = new Set(['/season-preview', '/hardwood', '/install', '/privacy', '/favicon.ico', '/profile']);
 
 // Self-contained block page — inline styles only, since this runs before the
 // static middleware and we can't rely on styles.css loading.
@@ -119,7 +120,7 @@ function identityGuard(deps) {
             let lookupError = false;
             if (userId) {
                 try {
-                    record = await repo.byAccountId(userId, { fields: ['email'] });
+                    record = await repo.byAccountId(userId, { fields: ['email', 'deletedAt'] });
                 } catch (e) {
                     lookupError = true; // transient DB error: fail open, don't lock out
                 }

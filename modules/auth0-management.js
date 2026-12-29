@@ -1,9 +1,9 @@
 // Minimal Auth0 Management API client.
 //
-// Used for exactly one thing: writing user_metadata when an invite is claimed
-// (see modules/invite-bind.js). That is why the M2M application backing this
-// only needs the `update:users` scope — the invite flow never creates Auth0
-// accounts, it binds whichever identity the invitee signed in with.
+// Two uses: writing user_metadata when an invite is claimed
+// (modules/invite-bind.js), and removing someone's logins when they delete their
+// account (modules/account-deletion.js). The M2M application backing this needs
+// `update:users`, `read:users` and `delete:users`. Nothing here creates logins.
 //
 // No SDK: Node has global fetch, and one PATCH does not justify a dependency
 // with its own release cadence.
@@ -81,7 +81,45 @@ async function patchUserMetadata(sub, patch) {
     return res.json();
 }
 
+// Every login pointing at one account: someone can have Google, Apple and a
+// password identity, each carrying the same user_metadata.userId. Needs the
+// `read:users` scope.
+async function findUserIds(accountId) {
+    if (!isConfigured()) throw new Error('Auth0 Management API is not configured');
+    const id = String(accountId);
+    if (!/^[a-f0-9]{24}$/i.test(id)) throw new Error('findUserIds needs an account id');
+
+    const token = await getToken();
+    const query = new URLSearchParams({
+        q: `user_metadata.userId:"${id}"`, search_engine: 'v3', fields: 'user_id', per_page: '50'
+    });
+    const res = await fetch(issuerBase() + '/api/v2/users?' + query, {
+        headers: { authorization: 'Bearer ' + token }
+    });
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) cached = null;
+        throw new Error('Auth0 user search failed: ' + res.status);
+    }
+    return (await res.json()).map(u => u.user_id);
+}
+
+// Needs the `delete:users` scope. A login that is already gone counts as done.
+async function deleteUser(sub) {
+    if (!isConfigured()) throw new Error('Auth0 Management API is not configured');
+    if (!sub) throw new Error('deleteUser needs a sub');
+
+    const token = await getToken();
+    const res = await fetch(issuerBase() + '/api/v2/users/' + encodeURIComponent(sub), {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer ' + token }
+    });
+    if (!res.ok && res.status !== 404) {
+        if (res.status === 401 || res.status === 403) cached = null;
+        throw new Error('Auth0 user DELETE failed: ' + res.status);
+    }
+}
+
 // Tests only — the cache is module state and would leak between cases.
 function _reset() { cached = null; }
 
-module.exports = { getToken, patchUserMetadata, isConfigured, _reset };
+module.exports = { getToken, patchUserMetadata, findUserIds, deleteUser, isConfigured, _reset };

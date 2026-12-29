@@ -31,6 +31,7 @@ const ACTIONS = {
     'league.members': 'League',
     'league.commissioners': 'League',
     'user.create': 'Manager',
+    'account.delete': 'Manager',
     'user.invite': 'Invite',
     'captain.set': 'Captain',
     'captain.locked': 'Captain',
