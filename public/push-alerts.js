@@ -494,13 +494,17 @@
             prefsWrap.hidden = true;
 
             if (!supported()) {
+                // In the app this means a build without the push plugin, and
+                // "add it to your home screen" is no answer from inside one.
+                if (isApp()) {
+                    say('Update the Campus Clash app to turn on alerts.', 'info');
+                    return;
+                }
                 // On iOS an uninstalled site reports no PushManager at all, so
                 // this branch has to distinguish "install it" from "this browser
                 // can't" — otherwise every iPhone reads as unsupported.
                 if (isIOS() && !isStandalone()) {
                     say('Add Campus Clash to your home screen first (Share → Add to Home Screen), then reopen it from there to turn on alerts.', 'info');
-                } else if (isApp()) {
-                    say('Update the Campus Clash app to turn on alerts.', 'info');
                 } else {
                     say('This browser does not support push notifications.', 'info');
                 }

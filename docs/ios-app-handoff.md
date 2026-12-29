@@ -53,6 +53,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
 | Step 5, push (app + server) | **Code done** (29 Dec) on branch `claude/ios-push`; see "Push in the app". No APNs key yet, so **nothing has been sent through Apple** |
+| Shell fixes (part of step 7) | **Merged** (PR 713): links stay in the app, news opens in a sheet, swipe-back, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
 ### Running the shell
 
@@ -66,6 +67,9 @@ it over more days is fine; wasting a session is not.
   Store Connect upload. Signing with the push capability also registers it in
   the developer account.
 - Icon and splash are still Capacitor's placeholders (step 7).
+
+- The app's screen is created in `SceneDelegate.swift` (`ShellViewController`),
+  not by `Main.storyboard`.
 
 ### Sign-in endpoints (step 4)
 
