@@ -200,7 +200,7 @@ async function summarize(accountId, subs, { days = 14, limit = 40, nowMs = Date.
             registeredAt: s.createdAt || null,
             receiptsSince: s.receiptsSince || null,
             registered: true,
-            health: deviceHealth(mine, { receiptsSince: s.receiptsSince, nowMs }),
+            health: deviceHealth(mine, { receiptsSince: s.receiptsSince, nowMs, tapsOnly: s.kind === 'apns' }),
             recent: mine.slice(0, limit)
         };
     });

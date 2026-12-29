@@ -151,6 +151,18 @@ describe('a new token from Apple', () => {
 });
 
 describe('tapping a notification', () => {
+    it('tells the server the alert was opened', async () => {
+        await load({ openPanel: false });
+        const before = global.fetch;
+        global.fetch = window.fetch = jest.fn(() => Promise.resolve({ ok: true }));
+        plugin.listeners.pushNotificationActionPerformed({ notification: { data: { sid: 'abc' } } });
+        plugin.listeners.pushNotificationActionPerformed({ notification: { data: {} } });
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(global.fetch.mock.calls[0][0]).toBe('/push/receipt');
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({ sid: 'abc', event: 'opened' });
+        global.fetch = window.fetch = before;
+    });
+
     it('listens from page load and ignores anything but a path on this site', async () => {
         await load({ openPanel: false });
         const tap = plugin.listeners.pushNotificationActionPerformed;

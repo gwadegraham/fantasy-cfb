@@ -44,6 +44,42 @@ describe('buildPayload — live events', () => {
         expect(p.title).toBe('⚡ Alabama takes the lead');
     });
 
+    it('says how the score happened when the play text does', () => {
+        const p = push.buildPayload({ type: 'score', side: 'home', delta: 6, homePoints: 13, awayPoints: 7, period: 2, clock: '5:35',
+            lastPlay: '(05:39) #16 A.Manning pass complete short right to #0 R.Brown caught at BAMA02, for 4 yards to the BAMA00 TOUCHDOWN, clock 05:35' }, GAME);
+        expect(p.body).toBe('Alabama 7 – Georgia 13 · Q2 · 5:35\nA. Manning 4-yd TD pass to R. Brown');
+    });
+
+    describe('crunch time', () => {
+        const close = { type: 'closeGame', homePoints: 24, awayPoints: 21, period: 4, clock: '1:42', possession: 'away', homeWinProb: 0.712 };
+        const onTv = Object.assign({ outlet: 'ESPN' }, GAME);
+
+        it('names your team, who has the ball, your odds and the channel', () => {
+            const p = push.buildPayload(close, onTv, [61]);
+            expect(p.title).toBe('⏰ Crunch time: Georgia');
+            expect(p.body).toBe('Alabama 21 – Georgia 24 · Q4 · 1:42\nAlabama ball · Georgia 71% to win · On ESPN');
+        });
+
+        it('gives the odds from your side when you have the away team', () => {
+            expect(push.buildPayload(close, onTv, [333]).body).toContain('Alabama 29% to win');
+        });
+
+        it('says so when you have both teams, with the favorite\'s odds', () => {
+            const p = push.buildPayload(Object.assign({}, close, { homeWinProb: 0.3 }), onTv, [61, 333]);
+            expect(p.title).toBe('⏰ Crunch time: both your teams');
+            expect(p.body).toContain('Alabama 70% to win');
+        });
+
+        it('never calls a live game 100%', () => {
+            expect(push.buildPayload(Object.assign({}, close, { homeWinProb: 0.999 }), GAME, [61]).body).toContain('Georgia 99% to win');
+        });
+    });
+
+    it('stops trying a phone that is offline once the moment has passed', () => {
+        ['score', 'leadChange', 'closeGame'].forEach(type =>
+            expect(push.buildPayload({ type, side: 'home', delta: 7, homePoints: 7, awayPoints: 0 }, GAME).ttl).toBe(900));
+    });
+
     it('labels crunch time without naming a side', () => {
         const p = push.buildPayload(
             { type: 'closeGame', homePoints: 24, awayPoints: 21, period: 4, clock: '1:42' }, GAME);
@@ -79,6 +115,32 @@ describe('buildPayload — live events', () => {
     });
 });
 
+describe('payloadsFor — a score that takes the lead', () => {
+    const at = { homePoints: 14, awayPoints: 10, period: 3, clock: '4:12' };
+    const events = [Object.assign({ type: 'score', side: 'home', delta: 7 }, at), Object.assign({ type: 'leadChange', side: 'home' }, at)];
+    const titles = (prefs, teamIds = [61], list = events) => push.payloadsFor(list, GAME, { pushPrefs: prefs }, teamIds).map(p => p.title);
+
+    it('is one alert, not two', () => {
+        const out = push.payloadsFor(events, GAME, {}, [61]);
+        expect(out).toHaveLength(1);
+        expect(out[0]).toMatchObject({ type: 'leadChange', title: '⚡ Go-ahead TD: Georgia' });
+    });
+
+    it('keeps the plain alert for whichever half is not muted', () => {
+        expect(titles({ leadChange: false })).toEqual(['🏈 Georgia touchdown']);
+        expect(titles({ score: false })).toEqual(['⚡ Georgia takes the lead']);
+        expect(titles({ score: false, leadChange: false })).toEqual([]);
+    });
+
+    it('reads properly when the kind of score is unknown', () => {
+        expect(titles({}, [61], [Object.assign({}, events[0], { delta: 14 }), events[1]])).toEqual(['⚡ Georgia takes the lead']);
+    });
+
+    it('stays silent for a manager who only has the other team', () => {
+        expect(titles({}, [333])).toEqual([]);
+    });
+});
+
 describe('scoreLabel — inferring the play from the score delta', () => {
     // CFBD gives a delta, not a play type. 7 is a touchdown with the PAT already
     // counted, 6 one whose PAT has not landed yet, 8 a two-point conversion.
@@ -86,9 +148,15 @@ describe('scoreLabel — inferring the play from the score delta', () => {
         [6, 7, 8].forEach(d => expect(push.scoreLabel(d)).toEqual({ emoji: '🏈', verb: 'touchdown' }));
     });
 
-    it('reads 3 as a field goal, 2 as a safety, 1 as an extra point', () => {
+    // Every +2 used to be announced as a safety; most are conversions.
+    it('reads 2 from the play text, and does not guess without it', () => {
+        expect(push.scoreLabel(2, '(S. Humphrey Run For Two-point Conversion)').verb).toBe('two-point conversion');
+        expect(push.scoreLabel(2, '#7 A.Graham SAFETY, clock 05:15').verb).toBe('safety');
+        expect(push.scoreLabel(2, 'End of 1st quarter.').verb).toBe('scored 2 points');
+    });
+
+    it('reads 3 as a field goal, 1 as an extra point', () => {
         expect(push.scoreLabel(3).verb).toBe('field goal');
-        expect(push.scoreLabel(2).verb).toBe('safety');
         expect(push.scoreLabel(1).verb).toBe('extra point');
     });
 
@@ -117,6 +185,11 @@ describe('clockLabel', () => {
 
     // CFBD withholds the clock between periods. Inventing "0:00" there would put
     // a wrong time on a lock screen, which is worse than putting none.
+    it('drops the zero CFBD pads the minutes with', () => {
+        expect(push.clockLabel(4, '02:00')).toBe('Q4 · 2:00');
+        expect(push.clockLabel(4, '00:41')).toBe('Q4 · 0:41');
+    });
+
     it('omits the clock rather than inventing one', () => {
         expect(push.clockLabel(3, null)).toBe('Q3');
         expect(push.clockLabel(null, '4:12')).toBe('');
@@ -161,6 +234,12 @@ describe('buildFinalPayload', () => {
     it('does not declare a winner in a tie', () => {
         const p = push.buildFinalPayload(Object.assign({}, GAME, { homePoints: 21, awayPoints: 21 }), 'Georgia', { matched: [], total: 0 });
         expect(p.title).not.toMatch(/won|lost/);
+    });
+
+    it('tags each side apart, so rostering both teams leaves both finals', () => {
+        const final = Object.assign({}, GAME, { homePoints: 24, awayPoints: 21 });
+        const tags = ['Georgia', 'Alabama'].map(t => push.buildFinalPayload(final, t, null).tag);
+        expect(tags).toEqual(['final-401628319-61', 'final-401628319-333']);
     });
 
     it('tags finals apart from live events so a result is not swallowed', () => {

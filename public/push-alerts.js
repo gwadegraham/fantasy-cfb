@@ -163,6 +163,19 @@
         return true;
     }
 
+    // Tells the server an alert was opened, as public/sw.js does for browsers.
+    // keepalive: the page is about to navigate away.
+    function reportOpened(sid) {
+        if (!sid) return;
+        fetch('/push/receipt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sid: sid, event: 'opened' }),
+            credentials: 'omit',
+            keepalive: true
+        }).catch(function () { /* best effort */ });
+    }
+
     // A tapped notification opens the page it is about. The plugin holds the
     // tap until a listener exists, so one added at page load still gets it.
     function followTaps() {
@@ -171,6 +184,7 @@
         plugin.addListener('pushNotificationActionPerformed', function (action) {
             var data = action && action.notification && action.notification.data;
             var url = data && data.url;
+            reportOpened(data && data.sid);
             // Paths on this site only.
             if (typeof url === 'string' && /^\/(?![\/\\])/.test(url)) window.location.assign(url);
         });

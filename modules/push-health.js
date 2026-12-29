@@ -36,12 +36,15 @@ const GRACE_MS = 15 * 60 * 1000;
 
 const ms = d => new Date(d).getTime();
 
+// `tapsOnly`: the iOS app reports a tap but not an arrival, so three ignored
+// alerts look the same as three lost ones. Never `silent` on that evidence.
+//
 // `rows`: one device's deliveries, any order — { status, sentAt, receivedAt }.
 // `receiptsSince` (when the device's worker announced it posts receipts) is
 // accepted for the callers' convenience but no longer decides anything: a real
 // receipt is the only proof that counts.
 function deviceHealth(rows, { nowMs = Date.now(),
-    minSilent = MIN_SILENT, graceMs = GRACE_MS } = {}) {
+    minSilent = MIN_SILENT, graceMs = GRACE_MS, tapsOnly = false } = {}) {
     const all = (rows || []).slice().sort((a, b) => ms(b.sentAt) - ms(a.sentAt));
     const accepted = all.filter(r => r.status === 'accepted');
     const received = accepted.filter(r => r.receivedAt);
@@ -70,7 +73,7 @@ function deviceHealth(rows, { nowMs = Date.now(),
         out.status = received.length ? 'ok' : 'unproven';
         return out;
     }
-    out.status = received.length ? 'silent' : 'unproven';
+    out.status = received.length && !tapsOnly ? 'silent' : 'unproven';
     return out;
 }
 
