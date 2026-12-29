@@ -90,8 +90,10 @@ async function status() {
         HoopsGame.countDocuments({ season }),
         HoopsGame.countDocuments({ season, status: 'final' }),
         HoopsGame.findOne({ season, status: 'final' }, { startDate: 1, _id: 0 }).sort({ startDate: -1 }).lean(),
-        HoopsRoster.countDocuments({ season }),
-        HoopsRoster.distinct('teamId', { season }),
+        // Numbered rows only: unnumbered players are stored too (for their
+        // ESPN ids), and the admin pages label these "numbered players".
+        HoopsRoster.countDocuments(Object.assign({ season }, roster.NUMBERED)),
+        HoopsRoster.distinct('teamId', Object.assign({ season }, roster.NUMBERED)),
         HoopsRoster.findOne({ season }, { fetchedAt: 1, _id: 0 }).sort({ fetchedAt: -1 }).lean(),
         roster.hasSeason(season),
         JobRun.aggregate([

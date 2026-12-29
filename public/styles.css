@@ -1397,3 +1397,15 @@ a.gc-clickable { display: block; }
     line-height: 1;
     padding: 2px 6px;
 }
+
+/* No-photo headshot (public/headshot.js): ESPN's own no-photo silhouette as a
+   mask, so it fills the same frame a real cut-out would and takes the page's
+   colour. Default = a shadow over whatever is behind it (a team-colour hero);
+   a list on a card overrides the background with --cc-surface-3. Size comes
+   from the caller's own class. */
+.cc-hs-none {
+    display: inline-block;
+    background: rgba(0, 0, 0, .34);
+    -webkit-mask: url(https://a.espncdn.com/i/headshots/nophoto.png) center bottom / contain no-repeat;
+    mask: url(https://a.espncdn.com/i/headshots/nophoto.png) center bottom / contain no-repeat;
+}

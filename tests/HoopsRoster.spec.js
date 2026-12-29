@@ -1,4 +1,4 @@
-// Basketball jersey numbers: the once-a-season roster import
+// Basketball rosters (jerseys, ESPN ids, bio): the once-a-season roster import
 // (modules/hoops-roster.js), its two doors — riding along with the schedule
 // ingest, and the admin's re-run — and the join onto the game and team pages.
 //
@@ -65,12 +65,52 @@ beforeEach(async () => {
 afterEach(() => { seasons._reset(); jest.restoreAllMocks(); });
 
 describe('buildOps', () => {
-    test('one upsert per numbered player, keyed by season and athlete id', () => {
+    test('one upsert per player, keyed by season and athlete id — numbered or not', () => {
         const ops = roster.buildOps(SEASON, [DUKE, TEXAS]);
-        expect(ops).toHaveLength(4);                                  // the walk-on has no number
+        expect(ops).toHaveLength(5);
         expect(ops[0].updateOne.filter).toEqual({ season: SEASON, athleteId: 198977 });
-        expect(ops[0].updateOne.update.$set).toMatchObject({ season: SEASON, athleteId: 198977, teamId: 1, name: 'Cameron Boozer', jersey: '12' });
+        expect(ops[0].updateOne.update.$set).toMatchObject({ season: SEASON, athleteId: 198977, teamId: 1, name: 'Cameron Boozer', jersey: '12', sourceId: '5198977' });
         expect(ops[0].updateOne.upsert).toBe(true);
+        // The walk-on is kept for his ESPN id, with no jersey field at all.
+        const walkOn = ops.find(o => o.updateOne.filter.athleteId === 77).updateOne.update.$set;
+        expect(walkOn).toMatchObject({ name: 'Walk On', sourceId: '5000077' });
+        expect(walkOn).not.toHaveProperty('jersey');
+    });
+
+    test('listed twice, numbered then not: the number and its team survive; the bio still updates', () => {
+        const ops = roster.buildOps(SEASON, [
+            { teamId: 1, players: [rosterPlayer(9, 'Mover', '11')] },
+            { teamId: 2, players: [Object.assign(rosterPlayer(9, 'Mover', null), { position: 'Guard' })] },
+            { players: [rosterPlayer(8, 'No team then', '4')] },
+            { teamId: 3, players: [rosterPlayer(8, 'No team then', null)] }
+        ]);
+        expect(ops).toHaveLength(2);
+        expect(ops[0].updateOne.update.$set).toMatchObject({ athleteId: 9, jersey: '11', teamId: 1, position: 'Guard' });
+        // The numbered row had no team: the number stands, and so does "no team".
+        expect(ops[1].updateOne.update.$set).toMatchObject({ athleteId: 8, jersey: '4' });
+        expect(ops[1].updateOne.update.$set).not.toHaveProperty('teamId');
+        // Numbered the other way round: the later number wins, as before.
+        const [flip] = roster.buildOps(SEASON, [
+            { teamId: 2, players: [rosterPlayer(9, 'Mover', null)] }, { teamId: 1, players: [rosterPlayer(9, 'Mover', '11')] }]);
+        expect(flip.updateOne.update.$set).toMatchObject({ jersey: '11', teamId: 1 });
+    });
+
+    test('keeps the ESPN id and bio CBBD sends, as the right types', () => {
+        const [op] = roster.buildOps(SEASON, [{ teamId: 1, players: [{
+            id: 208, sourceId: 4711256, name: 'Caleb Foster', firstName: 'Caleb', lastName: 'Foster', jersey: '1',
+            position: 'Guard', height: 77, weight: '200', startSeason: 2024, endSeason: 2027,
+            hometown: { city: 'Harrisburg', state: 'NC', country: null, latitude: 35.3, longitude: -80.6, countyFips: '37025' },
+            dateOfBirth: null
+        }] }]);
+        expect(op.updateOne.update.$set).toEqual(expect.objectContaining({
+            sourceId: '4711256', firstName: 'Caleb', lastName: 'Foster', position: 'Guard',
+            height: 77, weight: 200, startSeason: 2024, endSeason: 2027,
+            'hometown.city': 'Harrisburg', 'hometown.state': 'NC'
+        }));
+        // What CBBD left null is not $set, so it cannot blank a stored value.
+        expect(op.updateOne.update.$set).not.toHaveProperty('hometown.country');
+        expect(Object.keys(op.updateOne.update.$set)).not.toContain('hometown.country');
+        expect(Object.keys(op.updateOne.update.$set)).not.toContain('dateOfBirth');
     });
 
     test('"00" and "0" stay different jerseys — never coerced to a number', () => {
@@ -79,7 +119,7 @@ describe('buildOps', () => {
         expect(byId.get(302)).toBe('0');
     });
 
-    test('blank numbers, missing ids and missing players are skipped; a repeat keeps the last row', () => {
+    test('missing ids and missing players are skipped; a blank number is no jersey; a repeat keeps the last row', () => {
         const ops = roster.buildOps(SEASON, [
             { teamId: 9, players: [rosterPlayer(1, 'Blank', '  '), { name: 'No id', jersey: '3' }, rosterPlayer(2, 'Padded', ' 4 ')] },
             { teamId: 10 },
@@ -88,23 +128,55 @@ describe('buildOps', () => {
             { players: [rosterPlayer(3, 'No team id', '7')] },
             { teamId: null, players: [rosterPlayer(4, 'Null team id', '8')] }
         ]);
-        expect(ops.map(o => o.updateOne.update.$set)).toEqual([
+        const sets = ops.map(o => o.updateOne.update.$set);
+        expect(sets).toEqual([
+            expect.objectContaining({ athleteId: 1, teamId: 9 }),
             expect.objectContaining({ athleteId: 2, jersey: '5', teamId: 11 }),
-            expect.objectContaining({ athleteId: 3, jersey: '7', teamId: undefined }),
-            expect.objectContaining({ athleteId: 4, jersey: '8', teamId: undefined })     // not team 0
+            expect.objectContaining({ athleteId: 3, jersey: '7' }),
+            expect.objectContaining({ athleteId: 4, jersey: '8' })
         ]);
+        expect(sets[0]).not.toHaveProperty('jersey');                                  // '  ' is no number
+        expect(sets[2]).not.toHaveProperty('teamId');
+        expect(sets[3]).not.toHaveProperty('teamId');                                  // not team 0
         expect(roster.buildOps(SEASON, null)).toEqual([]);
     });
 });
 
 describe('importSeason', () => {
-    test('ONE call for every team, by season — and stores each numbered player', async () => {
+    test('ONE call for every team, by season — and stores every player', async () => {
         const get = stubRoster();
         const out = await roster.importSeason(SEASON);
         expect(get).toHaveBeenCalledTimes(1);
         expect(get).toHaveBeenCalledWith('/teams/roster', { season: SEASON });
-        expect(out).toEqual({ season: SEASON, teams: 2, players: 4, remainingCalls: 29700 });
-        expect(await HoopsRoster.countDocuments({ season: SEASON })).toBe(4);
+        expect(out).toEqual({ season: SEASON, teams: 2, players: 4, listed: 5, remainingCalls: 29700 });   // players = NUMBERED
+        expect(await HoopsRoster.countDocuments({ season: SEASON })).toBe(5);
+        const walkOn = await HoopsRoster.findOne({ season: SEASON, athleteId: 77 }).lean();
+        expect(walkOn).toMatchObject({ sourceId: '5000077', position: 'Forward' });
+        expect(walkOn.jersey).toBeUndefined();
+    });
+
+    test('a complete roster with NO numbers yet leaves the gate open, so the numbers still arrive', async () => {
+        // Unnumbered players are stored now; the gate must count numbered rows
+        // only, or a roster published before its numbers would close it.
+        const unnumbered = fullRoster().map(t => Object.assign({}, t, { players: t.players.map(p => Object.assign({}, p, { jersey: null })) }));
+        stubRoster(unnumbered);
+        const out = await roster.importSeason(SEASON);
+        expect(out).toMatchObject({ players: 0, skippedReason: expect.any(String) });
+        expect(await roster.hasSeason(SEASON)).toBe(false);
+        // Even with unnumbered rows on file (stored by an earlier, partly
+        // numbered import), the gate stays open until enough teams are numbered.
+        stubRoster([DUKE, TEXAS]);
+        await roster.importSeason(SEASON);
+        await HoopsRoster.insertMany(unnumbered.slice(2).map(t => ({ season: SEASON, athleteId: t.players[0].id, teamId: t.teamId, name: t.players[0].name })));
+        expect(await roster.hasSeason(SEASON)).toBe(false);
+    });
+
+    test('a re-run without a field keeps the stored value', async () => {
+        stubRoster();
+        await roster.importSeason(SEASON);
+        stubRoster([Object.assign({}, DUKE, { players: [{ id: 198977, name: 'Cameron Boozer', jersey: '12' }] })]);
+        await roster.importSeason(SEASON);
+        expect((await HoopsRoster.findOne({ season: SEASON, athleteId: 198977 }).lean()).sourceId).toBe('5198977');
     });
 
     test('the season counts as imported only once the roster is COMPLETE, not on the first rows', async () => {
@@ -151,8 +223,16 @@ describe('withJerseys', () => {
             // A transfer: the same athlete id, a different number LAST season.
             { season: SEASON - 1, athleteId: 301, jersey: '3' },
             // Number(null) is 0: a player with no id must not pick this up.
-            { season: SEASON, athleteId: 0, jersey: '99' }
+            { season: SEASON, athleteId: 0, jersey: '99' },
+            // On the roster with no number: must not set jersey: undefined.
+            { season: SEASON, athleteId: 77, sourceId: '5000077' }
         ]);
+    });
+
+    test('a player on file with no number comes back untouched — no jersey key', async () => {
+        const [out] = await roster.withJerseys(SEASON, [{ athleteId: 77, name: 'Walk On' }]);
+        expect(out).toEqual({ athleteId: 77, name: 'Walk On' });
+        expect(out).not.toHaveProperty('jersey');
     });
 
     test('attaches the season\'s number; a player with none on file is untouched', async () => {
@@ -166,6 +246,44 @@ describe('withJerseys', () => {
     test('nothing to look up: the list comes back as is', async () => {
         expect(await roster.withJerseys(SEASON, [])).toEqual([]);
         expect(await roster.withJerseys(SEASON, null)).toEqual([]);
+    });
+});
+
+describe('withAthleteIds', () => {
+    beforeEach(async () => {
+        await HoopsRoster.create([
+            { season: SEASON, athleteId: 198977, sourceId: '5198977' },
+            // Last season's row for another ESPN id: this season must not use it.
+            { season: SEASON - 1, athleteId: 301, sourceId: '5000301' },
+            // One ESPN id on two rows: ambiguous, so neither is trusted.
+            { season: SEASON, athleteId: 501, sourceId: '9999' },
+            { season: SEASON, athleteId: 502, sourceId: '9999' }
+        ]);
+    });
+
+    test('adds our athleteId by ESPN id; anything unknown, ambiguous or already set is untouched', async () => {
+        const live = [
+            { espnId: '5198977', name: 'Cameron Boozer' },
+            { espnId: 5000301, name: 'Dailyn Swain' },
+            { espnId: '9999', name: 'Twice' },
+            { espnId: '123', name: 'Not on file' },
+            { name: 'No ESPN id' },
+            { espnId: '5198977', athleteId: 42, name: 'Already set' }
+        ];
+        const out = await roster.withAthleteIds(SEASON, live);
+        expect(out[0]).toEqual({ espnId: '5198977', name: 'Cameron Boozer', athleteId: 198977 });
+        expect(out.slice(1)).toEqual(live.slice(1));
+        // New objects only: the input is espn-summary's cached copy.
+        expect(live[0]).not.toHaveProperty('athleteId');
+        expect(out[1]).toBe(live[1]);
+    });
+
+    test('nothing to look up: the list comes back as is, with no query', async () => {
+        const find = jest.spyOn(HoopsRoster, 'find');
+        const list = [{ name: 'No ESPN id' }];
+        expect(await roster.withAthleteIds(SEASON, list)).toBe(list);
+        expect(await roster.withAthleteIds(SEASON, null)).toEqual([]);
+        expect(find).not.toHaveBeenCalled();
     });
 });
 
@@ -185,9 +303,9 @@ describe('POST /hoops/games/:season/schedule', () => {
         const get = stubRoster();
         const res = await request(app).post(`/hoops/games/${SEASON}/schedule`).send({});
         expect(res.status).toBe(200);
-        expect(res.body.roster).toMatchObject({ season: SEASON, players: 4 });
+        expect(res.body.roster).toMatchObject({ season: SEASON, players: 4, listed: 5 });
         expect(rosterCalls(get)).toHaveLength(1);
-        expect(await HoopsRoster.countDocuments({ season: SEASON })).toBe(4);
+        expect(await HoopsRoster.countDocuments({ season: SEASON })).toBe(5);
     });
 
     test('every later ingest skips it — the call is spent ONCE a season, not per run', async () => {
@@ -236,7 +354,7 @@ describe('POST /hoops/teams/:season/roster', () => {
         await roster.importSeason(SEASON);
         const res = await request(app).post(`/hoops/teams/${SEASON}/roster`);
         expect(res.status).toBe(200);
-        expect(res.body).toMatchObject({ season: SEASON, teams: 2, players: 4, remainingCalls: 29700 });
+        expect(res.body).toMatchObject({ season: SEASON, teams: 2, players: 4, listed: 5, remainingCalls: 29700 });
         expect(rosterCalls(get)).toHaveLength(2);
     });
 

@@ -9,6 +9,7 @@
 // router, so only CFBD's own timeout below applies.
 
 const PlayerSeasonLeader = require('./../models/playerSeasonLeader');
+const { athleteId } = require('./player-box-scores');
 
 const FETCH_TIMEOUT_MS = 120000;
 
@@ -97,7 +98,14 @@ function pickLeaders(teamPlayers) {
         players.sort((a, b) => (b.stats[def.sortBy] || 0) - (a.stats[def.sortBy] || 0));
 
         leaders[catKey] = players.slice(0, LEADERS_PER_CATEGORY).map(p => {
+            // playerId is CFBD's athlete id (== ESPN's): the player page link
+            // and the headshot. Leader docs stored before it was kept lack it.
+            // Set only when present: leaders is Mixed, where an undefined key
+            // can be written as null.
             const entry = { name: p.name, pos: p.position };
+            // Same rule as the box score: a team-total or junk id is dropped.
+            const pid = athleteId(p.playerId);
+            if (pid) entry.playerId = pid;
             for (const st of def.stats) {
                 let v = p.stats[st] || 0;
                 if (st === 'PCT' && v > 0) v = v <= 1 ? Math.round(v * 100) : Math.round(v);

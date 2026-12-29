@@ -727,6 +727,12 @@ describe('hoops-stats', () => {
         expect(hoopsStats.slimPlayer({ name: 'X', trueShootingPct: 1.5 }).trueShootingPct).toBe(150);
     });
 
+    test('a player keeps CBBD\'s athleteSourceId as sourceId — the ESPN id, a string', () => {
+        expect(hoopsStats.slimPlayer({ name: 'X', athleteId: 208, athleteSourceId: 4711256 })).toMatchObject({ athleteId: 208, sourceId: '4711256' });
+        expect(hoopsStats.slimPlayer({ name: 'X', athleteId: 208 }).sourceId).toBeUndefined();
+        expect(hoopsStats.slimPlayer({ name: 'X', athleteSourceId: '  ' }).sourceId).toBeUndefined();
+    });
+
     test('team true shooting is already a percent and is left alone', () => {
         expect(hoopsStats.slimTeam({ teamStats: { trueShooting: 0.9 } }).team.trueShooting).toBe(0.9);
     });

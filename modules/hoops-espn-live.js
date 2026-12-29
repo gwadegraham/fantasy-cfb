@@ -38,7 +38,8 @@
 //   both are known, and on ESPN's home/away only when they are not.
 // - ESPN athlete ids are not CBBD's. They go out as `espnId`, never
 //   `athleteId`, which roster.withJerseys would look up in CBBD's roster; the
-//   jersey comes straight from ESPN.
+//   jersey comes straight from ESPN. The game page adds the real athleteId
+//   afterwards from the roster's sourceId (roster.withAthleteIds).
 // - No CBBD advanced lines (ratings, usage, four factors) exist here. eFG%
 //   and TS% are worked out from the counts; the rest stay absent.
 

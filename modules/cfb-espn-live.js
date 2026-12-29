@@ -18,7 +18,7 @@
 // boxscore.players[] is one entry per team, each with statistics[] per
 // category: { name, labels: ['C/ATT', 'YDS', ...], athletes: [{ athlete,
 // stats: ['9/15', '111', ...] }] }. The labels are CFBD's own stat names, so
-// each category is turned into CFBD's { name, athletes: [{ name, stat }] }
+// each category is turned into CFBD's { name, athletes: [{ id, name, stat }] }
 // types and run through CFBD's normalizers. Verified live 4 Nov 2026 (three
 // MAC games sampled every 3 min): the player lines grow play by play.
 //
@@ -50,7 +50,7 @@ function typesOf(cat) {
     const athletes = (cat.athletes || []).filter(a => a && a.athlete && !isTeamRow(a.athlete.displayName));
     return (cat.labels || []).map((label, i) => ({
         name: label,
-        athletes: athletes.map(a => ({ name: String(a.athlete.displayName).trim(), stat: (a.stats || [])[i] }))
+        athletes: athletes.map(a => ({ id: a.athlete.id, name: String(a.athlete.displayName).trim(), stat: (a.stats || [])[i] }))
     }));
 }
 
