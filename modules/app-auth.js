@@ -68,21 +68,43 @@ function signInPage({ signedOut = false } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101322">
 <title>Sign in - Campus Clash</title>
+<link href="https://fonts.googleapis.com/css2?family=Graduate&family=Pacifico&family=Poppins:wght@400;600&display=swap" rel="stylesheet">
 <style>
-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-       justify-content: center; gap: 24px; padding: 24px; box-sizing: border-box;
-       background: #101322; color: #fff; font-family: -apple-system, sans-serif; text-align: center; }
-h1 { margin: 0; font-size: 28px; }
-button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 14px 40px;
-         background: #fff; color: #101322; }
+/* Colours are the --cc-* tokens and the wordmark is the navbar's (public/styles.css). */
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+       align-items: center; box-sizing: border-box; text-align: center;
+       padding: calc(env(safe-area-inset-top, 0px) + 24px) 28px calc(env(safe-area-inset-bottom, 0px) + 24px);
+       background: #101322; color: #F4F6FB; font-family: Poppins, -apple-system, sans-serif; }
+main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+img { width: min(46vw, 200px); height: auto; aspect-ratio: 660 / 760; margin-bottom: 28px; }
+h1 { margin: 0; font-size: 56px; font-weight: 400; line-height: 1; display: grid; justify-items: center; }
+.campus { font-family: Graduate, serif; font-size: .62em; letter-spacing: .1em; text-indent: .1em; }
+.clash { font-family: Pacifico, cursive; font-size: 1.1em; margin: -.18em 0 0 -.04em; color: #ed5858;
+         position: relative; text-shadow: .052em 0 #101322, -.052em 0 #101322, 0 .052em #101322,
+         0 -.052em #101322, .037em .037em #101322, -.037em .037em #101322,
+         .037em -.037em #101322, -.037em -.037em #101322; }
+.tagline { margin: 20px 0 0; max-width: 260px; text-wrap: balance; color: #A4A9C2; font-size: 15px; }
+footer { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px; }
+button { font: inherit; font-size: 17px; font-weight: 600; width: 100%; border: 0; border-radius: 14px;
+         padding: 15px; background: #ed5858; color: #F4F6FB; }
+button:active { transform: scale(.98); }
 button:disabled { opacity: .5; }
-p { margin: 0; min-height: 1.4em; }
+p { margin: 0; }
+#status { min-height: 1.4em; font-size: 14px; }
+.hint { color: #A4A9C2; font-size: 13px; }
 </style>
 </head>
 <body${signedOut ? ' data-signed-out' : ''}>
-<h1>Campus Clash</h1>
-<button type="button" id="signin">Sign in</button>
+<main>
+<img src="/images/app-mark.svg" alt="">
+<h1 aria-label="Campus Clash"><span class="campus">CAMPUS</span><span class="clash">Clash</span></h1>
+<p class="tagline">Season-long fantasy college football and hoops</p>
+</main>
+<footer>
 <p id="status" role="status"></p>
+<button type="button" id="signin">Sign in</button>
+<p class="hint">New here? Open your invite link first.</p>
+</footer>
 <script src="/app-signin.js"></script>
 </body>
 </html>`;

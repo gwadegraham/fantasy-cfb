@@ -54,7 +54,7 @@ it over more days is fine; wasting a session is not.
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
 | Step 5, push (app + server) | **Done** (29 Dec): merged (PR 714) and deployed. A test alert arrived on an iPhone 16 Pro and tapping it opened standings (owner-reported) |
 | Shell fixes (part of step 7) | **Merged** (PR 713) and deployed; links, news sheet and swipe-back checked on campusclash.io in the Simulator (29 Dec). Camera needs a real phone |
-| Step 7, polish | **Built** (29 Dec) on branch `claude/ios-polish`: icon, animated splash, offline screen, safe areas, no Betting in the app. Needs merge and deploy |
+| Step 7, polish | **Done** (29 Dec): merged (PR 716) and deployed. Checked in the Simulator against campusclash.io: no Betting in the menu, search closes on swipe-back, a team page clears the notch in landscape |
 
 ### Running the shell
 
@@ -78,10 +78,9 @@ it over more days is fine; wasting a session is not.
   load for a network reason; **Try again** reloads that page. Checked in the
   Simulator against a dead local port.
 - Betting: `modules/betting-member.js` treats the app as a non-member, so the
-  nav link and My Team tile go and `/betting` redirects home. Needs a deploy,
-  then a check in the app.
+  nav link and My Team tile go and `/betting` redirects home.
 - Safe areas: the app is forced to dark (light status bar text). `styles.css`
-  insets the body for landscape; check that after a deploy.
+  insets the body for landscape.
 - Icon: a cream letterman block C with the red script C through it (option F in
   `design/app-icon/ios-options.html`, owner's pick). The web icon is unchanged.
 - Splash: the launch screen is plain navy, then `SplashView` in
@@ -130,8 +129,8 @@ All of these answer 404 until `AUTH0_NATIVE_CLIENT_ID` is set.
 Still open:
 
 - Invite links still open and are claimed in Safari; check that is acceptable.
-- Sessions use the library default (1 day idle, 7 days at most). Decide whether
-  that is too short for an app.
+- Sessions last 30 days idle, 90 days at most (`server.js`), for web and app.
+- The sign-in page opens the login sheet by itself, once per launch.
 - Not checked on a real iPhone (step 8). Only one sign-in method was tried in the
   Simulator, so try Apple, Google and email/password there.
 
@@ -320,9 +319,11 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Merge and deploy `claude/ios-polish`, then in the app check that Betting is
-   gone from the menu and a team page in landscape clears the notch.
-2. Step 8: real-phone test (login, push, deep links, camera, splash).
+1. Step 8, real phone: login, push, deep links and camera work (owner-reported,
+   29 Dec). The new icon
+   shows on alerts after a phone restart (iOS had cached the placeholder). The
+   splash is not yet reported.
+2. Step 9: archive, upload and set up TestFlight.
 
 ## Sources (checked 8 and 28 Dec 2026)
 

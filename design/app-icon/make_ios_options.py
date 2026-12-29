@@ -249,6 +249,10 @@ def png(body, size, path):
 
 def export():
     block, script = chosen_letters()
+    # The same mark for the app's sign-in page, cropped to the letters.
+    with open(os.path.join(HERE, '../../images/app-mark.svg'), 'w') as fh:
+        fh.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="180 110 660 760">'
+                 f'{block}{script}</svg>\n')
     png(rect(NAVY) + block + script, 1024,
         os.path.join(ASSETS, 'AppIcon.appiconset/AppIcon-512@2x.png'))
     for name, body in (('SplashBlock', block), ('SplashScript', script)):

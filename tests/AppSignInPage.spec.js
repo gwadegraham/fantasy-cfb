@@ -19,18 +19,21 @@ const CONFIG = {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const answer = (body, ok = true) => ({ ok, status: ok ? 200 : 401, json: async () => body });
 
-let listeners, browser, fetch, location;
+let listeners, browser, fetch, location, timers, storage;
 
 function load({ signedOut = false, plugins = true, exchange = answer({ handoffUrl: '/auth/handoff?code=h' }) } = {}) {
     document.body.innerHTML = '<button id="signin"></button><p id="status"></p>';
     document.body.toggleAttribute('data-signed-out', signedOut);
     listeners = {};
+    timers = [];
     const on = (name, fn) => { listeners[name] = fn; };
     browser = { open: jest.fn(async () => {}), close: jest.fn(async () => {}), addListener: on };
     fetch = jest.fn(async (url) => (url === '/auth/app/config' ? answer(CONFIG) : exchange));
     location = { replace: jest.fn() };
     const win = {
         location,
+        setTimeout: (fn) => timers.push(fn),
+        sessionStorage: { getItem: (k) => storage[k] || null, setItem: (k, v) => { storage[k] = v; } },
         Capacitor: plugins ? { Plugins: { Browser: browser, App: { addListener: on } } } : undefined
     };
     const webcrypto = {
@@ -49,6 +52,14 @@ async function start() {
     await flush();
     return new URL(browser.open.mock.calls[0][0].url).searchParams;
 }
+
+// Lets the page's own delayed opening happen.
+async function wait() {
+    timers.splice(0).forEach((fn) => fn());
+    await flush();
+}
+
+beforeEach(() => { storage = {}; });
 
 async function comeBack(query) {
     await listeners.appUrlOpen({ url: CONFIG.redirectUri + '?' + new URLSearchParams(query) });
@@ -111,6 +122,31 @@ test('after sign-out it clears the Auth0 session and closes the sheet on return'
     expect(browser.open).toHaveBeenCalledWith({ url: CONFIG.logoutUrl });
     await listeners.appUrlOpen({ url: 'io.campusclash.app://logout' });
     expect(browser.close).toHaveBeenCalled();
+});
+
+test('opens the sheet by itself, once per launch', async () => {
+    load();
+    await wait();
+    expect(browser.open.mock.calls[0][0].url).toContain(CONFIG.authorizeUrl);
+
+    load(); // e.g. sent back here after a refused sign-in
+    await wait();
+    expect(browser.open).not.toHaveBeenCalled();
+});
+
+test('does not open a second sheet if the button was tapped first', async () => {
+    load();
+    await start();
+    listeners.browserFinished();
+    await wait();
+    expect(browser.open).toHaveBeenCalledTimes(1);
+});
+
+test('does not open the login sheet after sign-out', async () => {
+    load({ signedOut: true });
+    await wait();
+    expect(browser.open).toHaveBeenCalledTimes(1);
+    expect(browser.open).toHaveBeenCalledWith({ url: CONFIG.logoutUrl });
 });
 
 test('a build without the plugins says to update', () => {
