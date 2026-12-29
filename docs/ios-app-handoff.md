@@ -51,7 +51,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, server side | **Done**, merged (PR 708) |
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
-| Step 6, privacy + account deletion | **Built** (28 Dec) on branch `claude/ios-privacy-account-deletion`. Not merged or deployed; no real deletion run against Auth0 |
+| Step 6, privacy + account deletion | **Built** (28 Dec) on branch `claude/ios-privacy-account-deletion`. Deletion tested on dev (29 Dec). Not merged or deployed |
 | Server-side APNs code | None yet |
 
 ### Running the shell
@@ -124,14 +124,15 @@ Still open:
   that `auditlogs` row's `meta.photos`.
 - Specs: `tests/AccountDeletion.spec.js`.
 
-Owner, before this works (nothing above has been done yet):
+Owner setup and testing (29 Dec):
 
-1. In **both** Auth0 tenants, give the Machine to Machine app `read:users` and
-   `delete:users` on the Management API.
-2. Set `PRIVACY_CONTACT_EMAIL` on Heroku.
-3. The local `.env` has no `AUTH0_M2M_*` values, so set them to test locally.
-4. Delete a **throwaway** manager on the dev server, then confirm the login is
-   gone in the dev tenant.
+- Auth0: the Machine to Machine app has `read:users` and `delete:users` in dev
+  (checked with a token request) and prod (owner-reported).
+- `PRIVACY_CONTACT_EMAIL` is set on Heroku (owner-reported).
+- A throwaway manager was deleted on the local server: it signed out, its login
+  left the dev tenant, and the database kept only a "Former Manager" record with
+  no email or login, removed from the draft order. It had no league history and
+  no photo, so neither of those paths has had a real run.
 
 ### Enrollment note
 
@@ -271,7 +272,7 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Merge and deploy step 6, then do its owner steps above.
+2. Merge and deploy step 6, then check `/privacy` on the live site.
 3. Step 5 (push) once enrollment is approved; step 7 (polish) doesn't need it.
 
 ## Sources (checked 8 and 28 Dec 2026)
