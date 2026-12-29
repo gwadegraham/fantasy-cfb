@@ -52,7 +52,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
 | Step 6, privacy + account deletion | **Done** (29 Dec): merged (PR 711) and deployed; `/privacy` is live on campusclash.io. Deletion tested on dev, not on production |
-| Step 5, push (app + server) | **Code done** (29 Dec) on branch `claude/ios-push`; see "Push in the app". Owner setup done; **no alert has been sent to a device yet** |
+| Step 5, push (app + server) | **Done** (29 Dec): merged (PR 714) and deployed. A test alert arrived on an iPhone 16 Pro and tapping it opened standings (owner-reported) |
 | Shell fixes (part of step 7) | **Merged** (PR 713): links stay in the app, news opens in a sheet, swipe-back, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
 ### Running the shell
@@ -165,11 +165,13 @@ Owner setup, done 29 Dec (owner-reported):
   Optional: `APNS_BUNDLE_ID` (default `io.campusclash.app`), `APNS_ENV=sandbox`
   to try sandbox first.
 
-Then test (not done): sign in to the app, My Team > Edit your profile > **Turn on
-alerts**, **Send a test**, tap the notification. The app loads campusclash.io, so
-this needs the branch deployed, or `server.url` pointed at a local server. A
-Simulator on this Mac should get a sandbox token (T2 Mac; not verified);
-otherwise it waits for TestFlight (step 9).
+Tested 29 Dec (owner-reported): an Xcode build on the iPhone 16 Pro, against
+campusclash.io, got **Send a test** and the tap opened `/standings`. Not yet
+seen: a real game-day alert, or a TestFlight (production) token.
+
+A phone with both the Home Screen version and the app gets every alert twice.
+Tell the league to delete the Home Screen icon. **Turn off** is not the fix: it
+removes every device.
 
 ## Two-stage toolchain (decided 28 Dec)
 
@@ -298,8 +300,7 @@ Guidelines last updated 16 Oct 2026.
 
 ## Next actions
 
-1. Merge and deploy PR 714, then test push (see "Push in the app").
-2. Step 7 (polish).
+1. Step 7 (polish), including the icon: alerts still show Capacitor's placeholder.
 
 ## Sources (checked 8 and 28 Dec 2026)
 
