@@ -98,6 +98,20 @@
                 <button type="button" class="btn-ghost" profile-cancel-btn>Cancel</button>
                 <button type="button" class="btn-primary" profile-save-btn>Save</button>
             </div>
+
+            <section class="account-zone">
+                <a href="/privacy">Privacy policy</a>
+                <button type="button" class="account-delete-link" account-delete-open>Delete account</button>
+                <div class="account-delete" account-delete-panel hidden>
+                    <p>This removes your sign-in, email, photo, team names and notifications, in every league. Your scores and picks stay in league history as &ldquo;Former manager&rdquo;. It can&rsquo;t be undone.</p>
+                    <label class="field">
+                        <span>Type DELETE to confirm</span>
+                        <input type="text" account-delete-input autocomplete="off" autocapitalize="characters" spellcheck="false">
+                    </label>
+                    <p class="modal-error" account-delete-error hidden></p>
+                    <button type="button" class="account-delete-confirm" account-delete-confirm disabled>Delete my account</button>
+                </div>
+            </section>
         </div>
     </div>
 

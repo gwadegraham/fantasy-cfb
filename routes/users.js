@@ -33,6 +33,7 @@ const { sanitizeSubscription, sanitizePrefs, MAX_SUBSCRIPTIONS } = require('../m
 const { DEFAULT_LEAD_MINUTES: CAPTAIN_DEFAULT_LEAD_MINUTES } = require('../modules/captain-reminder');
 const pushNotify = require('../modules/push-notify');
 const pushDelivery = require('../modules/push-delivery');
+const accountDeletion = require('../modules/account-deletion');
 const hoopsCaptain = require('../modules/hoops-captain');
 const { seasonModeWeeks } = require('../modules/hoops-modes');
 
@@ -167,6 +168,25 @@ function sessionUserId(req) {
 // What the client needs to decide which state to render: the VAPID public key
 // (public by definition — it ships to every browser), whether an alert would
 // reach this manager at all, and what they're already subscribed to.
+// Delete your own account (modules/account-deletion.js). The id comes from the
+// real session, never the request, and the typed word guards against a stray call.
+router.delete('/me/account', async (req, res) => {
+    const login = req.oidc && req.oidc.user;
+    const meta = (login && login.user_metadata && login.user_metadata.metadata) || {};
+    if (!meta.userId) return res.status(401).json({ message: 'Sign in to delete your account.' });
+    if (!req.body || req.body.confirm !== 'DELETE') {
+        return res.status(400).json({ message: 'Type DELETE to confirm.' });
+    }
+    try {
+        await accountDeletion.deleteAccount(meta.userId, { sub: login.sub });
+        res.json({ deleted: true });
+    } catch (err) {
+        if (err.status === 404) return res.status(404).json({ message: 'This account was already deleted.' });
+        console.error('account deletion failed:', err.message);
+        res.status(500).json({ message: 'We couldn’t delete your account. Try again later, or contact your commissioner.' });
+    }
+});
+
 router.get('/me/push', async (req, res) => {
     const userId = sessionUserId(req);
     if (!userId) return res.status(401).json({ message: 'No profile in session.' });
@@ -1011,8 +1031,8 @@ router.post('/', async (req, res) => {
 router.post('/:id/invite-link', async (req, res) => {
     try {
         const user = await franchiseRepo.byAccountId(req.params.id,
-            { fields: ['league', 'firstName', 'lastName', 'authSub'] });
-        if (!user) return res.status(404).json({ message: 'Cannot find user' });
+            { fields: ['league', 'firstName', 'lastName', 'authSub', 'deletedAt'] });
+        if (!user || user.deletedAt) return res.status(404).json({ message: 'Cannot find user' });
         if (!canManageLeague(req, user.league)) {
             return res.status(403).json({ message: 'Forbidden: not your league' });
         }
@@ -1236,6 +1256,9 @@ router.post('/:id/season-membership', async (req, res) => {
         const { account: identity, franchise: user } = ctx;
         if (!canManageLeague(req, user.league)) {
             return res.status(403).json({ message: 'Forbidden: not your league' });
+        }
+        if (included && identity.deletedAt) {
+            return res.status(409).json({ message: 'This person deleted their account.' });
         }
         const year = leagueSeason(user.league);
         // Locked once the season is underway (would drop scored data); admins

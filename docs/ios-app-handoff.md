@@ -34,6 +34,7 @@ it over more days is fine; wasting a session is not.
 | Push sending | `modules/push-notify.js`, `modules/push-delivery.js` |
 | Push opt-in UI | `public/push-alerts.js` |
 | Profile UI | "Edit your profile" modal in `views/userHome.ejs` |
+| Privacy and deletion | `views/privacy.ejs`, `modules/account-deletion.js` |
 | Betting page | link in `views/partials/navbar.ejs`, route `/betting` in `server.js`, `modules/betting-member.js` |
 
 ## Where things stand
@@ -50,6 +51,7 @@ it over more days is fine; wasting a session is not.
 | Step 4, server side | **Done**, merged (PR 708) |
 | Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
 | Step 4, app side | **Done** (28 Dec): merged (PR 709) and deployed. Sign-out not retested against production |
+| Step 6, privacy + account deletion | **Built** (28 Dec) on branch `claude/ios-privacy-account-deletion`. Deletion tested on dev (29 Dec). Not merged or deployed |
 | Server-side APNs code | None yet |
 | Shell fixes (part of step 7) | Branch `claude/ios-shell-fixes`: links stay in the app, news opens in a sheet, swipe-back, alerts message, camera text. Web parts need a deploy, then a Simulator check on real pages; camera needs a real phone |
 
@@ -111,6 +113,30 @@ Still open:
   that is too short for an app.
 - Not checked on a real iPhone (step 8). Only one sign-in method was tried in the
   Simulator, so try Apple, Google and email/password there.
+
+### Privacy page and account deletion (step 6)
+
+- `/privacy` is public (`views/privacy.ejs`). The contact address comes from
+  `PRIVACY_CONTACT_EMAIL`; unset, it says to contact the commissioner.
+- **My Team > Edit your profile > Delete account** calls
+  `DELETE /users/me/account` (`modules/account-deletion.js`).
+- It removes the Auth0 logins and personal details. Rosters, scores, picks and
+  results stay as "Former manager". A draft in progress keeps them in its order.
+- Auth0 is called first: if it refuses, nothing changes.
+- The policy promises uploaded photos are erased from Cloudinary within 30 days.
+  That is manual: the Activity log names the deletion, and the file URLs are in
+  that `auditlogs` row's `meta.photos`.
+- Specs: `tests/AccountDeletion.spec.js`.
+
+Owner setup and testing (29 Dec):
+
+- Auth0: the Machine to Machine app has `read:users` and `delete:users` in dev
+  (checked with a token request) and prod (owner-reported).
+- `PRIVACY_CONTACT_EMAIL` is set on Heroku (owner-reported).
+- A throwaway manager was deleted on the local server: it signed out, its login
+  left the dev tenant, and the database kept only a "Former Manager" record with
+  no email or login, removed from the draft order. It had no league history and
+  no photo, so neither of those paths has had a real run.
 
 ### Enrollment note
 
@@ -226,8 +252,8 @@ Guidelines last updated 16 Oct 2026.
 | Guideline | Issue for this app | Fix |
 | --- | --- | --- |
 | 4.2 Minimum functionality | A web view of the site is a "repackaged website" | Native push, native sign-in, offline screen, share sheet; explain in review notes. Not guaranteed. |
-| 5.1.1(v) Account deletion | Invite links create accounts; no delete option exists | Add Delete account to the profile modal (`/profile` only returns JSON) |
-| 5.1.1(i) Privacy policy | No privacy page in the repo | Add `/privacy`, link from the profile modal and App Store Connect |
+| 5.1.1(v) Account deletion | Invite links create accounts | Built in the profile modal (step 6) |
+| 5.1.1(i) Privacy policy | Needs a public policy | `/privacy` built, linked from the profile modal; add the URL in App Store Connect |
 | 2.1 Demo account | Invite-only signup | Reviewer account in a demo league with data |
 | Age rating | Betting page (`views/betting.ejs`) shows sportsbook odds/wagers; gambling content rates 18+ | Hide `/betting` inside the iOS app; keep it on the web. Frequent contests alone rate 13+. |
 
@@ -250,8 +276,8 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Step 6 (privacy page + account deletion), which doesn't need the paid
-   membership. Step 5 (push) does.
+2. Merge and deploy step 6, then check `/privacy` on the live site.
+3. Step 5 (push) once enrollment is approved; step 7 (polish) doesn't need it.
 
 ## Sources (checked 8 and 28 Dec 2026)
 
