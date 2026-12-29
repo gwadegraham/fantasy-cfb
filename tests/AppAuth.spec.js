@@ -55,7 +55,8 @@ describe('config', () => {
         const res = await request(build()).get('/auth/app/config');
         expect(res.body).toEqual({
             authorizeUrl: ISSUER + '/authorize', clientId: CLIENT,
-            redirectUri: 'io.campusclash.app://callback', scope: 'openid profile email'
+            redirectUri: 'io.campusclash.app://callback', scope: 'openid profile email',
+            logoutUrl: ISSUER + '/v2/logout?client_id=native-client&returnTo=io.campusclash.app%3A%2F%2Flogout'
         });
     });
 
@@ -171,5 +172,61 @@ describe('exchange refusals', () => {
     test('Auth0 unreachable is a 502', async () => {
         const fetch = jest.fn(async () => { throw new Error('timeout'); });
         expect((await exchange(request(build({ fetch })))).status).toBe(502);
+    });
+});
+
+describe('the pages the app web view gets', () => {
+    const APP_UA = 'Mozilla/5.0 (iPhone) Mobile/15E148 ' + appAuth.APP_MARKER;
+
+    // server.js order: entry, auth router, then the routes.
+    function site({ clientId = CLIENT } = {}) {
+        const app = express();
+        app.use(appAuth.appEntry({ clientId: () => clientId }));
+        app.use(auth({
+            authRequired: false, secret: 'x'.repeat(32), baseURL: 'http://localhost',
+            clientID: 'web-client', issuerBaseURL: ISSUER
+        }));
+        appAuth.mount(app, {
+            clientId: () => clientId, issuer: () => ISSUER, baseURL: () => 'http://localhost',
+            fetch: auth0Says(200, { id_token: idToken() })
+        });
+        app.get('/whoami', (req, res) => res.json(req.appSession.id_token ? { in: true } : { in: false }));
+        return app;
+    }
+
+    test.each([['/login', '/auth/app/signin'], ['/logout', '/auth/app/signout']])(
+        'the app is sent from %s to %s', async (from, to) => {
+            const res = await request(site()).get(from).set('User-Agent', APP_UA);
+            expect(res.headers.location).toBe(to);
+        });
+
+    test('browsers, and deployments without app sign-in, keep /login and /logout', () => {
+        const run = (ua, clientId) => {
+            const res = { set: jest.fn(), redirect: jest.fn() };
+            const next = jest.fn();
+            appAuth.appEntry({ clientId: () => clientId })(
+                { method: 'GET', path: '/login', get: () => ua }, res, next);
+            return next.mock.calls.length;
+        };
+        expect(run('Mozilla/5.0 Safari', CLIENT)).toBe(1);
+        expect(run(undefined, CLIENT)).toBe(1);
+        expect(run(APP_UA, '')).toBe(1);
+        expect(run(APP_UA, CLIENT)).toBe(0);
+    });
+
+    test('the sign-in page loads the app script and does not sign anyone out', async () => {
+        const res = await request(site()).get('/auth/app/signin');
+        expect(res.text).toContain('<script src="/app-signin.js">');
+        expect(res.text).not.toContain('data-signed-out');
+    });
+
+    test('signing out ends the web view session', async () => {
+        const agent = request.agent(site());
+        await agent.get((await exchange(agent)).body.handoffUrl);
+        expect((await agent.get('/whoami')).body).toEqual({ in: true });
+
+        const res = await agent.get('/auth/app/signout');
+        expect(res.text).toContain('data-signed-out');
+        expect((await agent.get('/whoami')).body).toEqual({ in: false });
     });
 });

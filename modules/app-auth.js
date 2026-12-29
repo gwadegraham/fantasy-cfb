@@ -9,6 +9,12 @@
 //   3. POST /auth/app/exchange  { code, codeVerifier } -> { handoffUrl }
 //   4. GET  handoffUrl          sets the normal express-openid-connect session
 //
+// The app side is served from here too, because the shell loads the live site.
+// The shell marks its user agent with APP_MARKER (ios-app/capacitor.config.json)
+// and appEntry() sends that web view's /login and /logout to in-app pages:
+// the library's own routes redirect to Auth0, which Capacitor opens in Safari.
+// public/app-signin.js runs steps 1-4 there.
+//
 // The exchange uses the Auth0 NATIVE application: a public client, so PKCE
 // stands in for a secret. The handoff code is single-use, lasts a minute, and
 // only works alongside the cookie the exchange set, so a handoff link sent to
@@ -23,6 +29,10 @@ const REDIRECT_URI = 'io.campusclash.app://callback';
 const SCOPE = 'openid profile email';
 const BINDER_COOKIE = 'cc_handoff';
 const HANDOFF_PATH = '/auth/handoff';
+const LOGOUT_URI = 'io.campusclash.app://logout';
+const APP_MARKER = 'CampusClashApp';
+const SIGNIN_PATH = '/auth/app/signin';
+const SIGNOUT_PATH = '/auth/app/signout';
 const TTL_MS = 60 * 1000;
 const MAX_INPUT = 2048;
 
@@ -48,6 +58,48 @@ function claimsOf(idToken, { issuer, clientId, now = Date.now() }) {
     return claims;
 }
 
+const isApp = (req) => String(req.get('user-agent') || '').includes(APP_MARKER);
+
+function signInPage({ signedOut = false } = {}) {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101322">
+<title>Sign in - Campus Clash</title>
+<style>
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+       justify-content: center; gap: 24px; padding: 24px; box-sizing: border-box;
+       background: #101322; color: #fff; font-family: -apple-system, sans-serif; text-align: center; }
+h1 { margin: 0; font-size: 28px; }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 14px 40px;
+         background: #fff; color: #101322; }
+button:disabled { opacity: .5; }
+p { margin: 0; min-height: 1.4em; }
+</style>
+</head>
+<body${signedOut ? ' data-signed-out' : ''}>
+<h1>Campus Clash</h1>
+<button type="button" id="signin">Sign in</button>
+<p id="status" role="status"></p>
+<script src="/app-signin.js"></script>
+</body>
+</html>`;
+}
+
+// Mount BEFORE the auth router, which owns /login and /logout.
+function appEntry(deps = {}) {
+    const clientId = deps.clientId || (() => process.env.AUTH0_NATIVE_CLIENT_ID);
+    const targets = { '/login': SIGNIN_PATH, '/logout': SIGNOUT_PATH };
+    return (req, res, next) => {
+        const target = req.method === 'GET' && Object.hasOwn(targets, req.path) && targets[req.path];
+        if (!target || !clientId() || !isApp(req)) return next();
+        res.set('Cache-Control', 'no-store');
+        res.redirect(target);
+    };
+}
+
 // deps are for tests; production reads the environment.
 function mount(app, deps = {}) {
     const clientId = deps.clientId || (() => process.env.AUTH0_NATIVE_CLIENT_ID);
@@ -69,8 +121,22 @@ function mount(app, deps = {}) {
             authorizeUrl: issuer() + '/authorize',
             clientId: clientId(),
             redirectUri: REDIRECT_URI,
-            scope: SCOPE
+            scope: SCOPE,
+            logoutUrl: issuer() + '/v2/logout?' + new URLSearchParams({
+                client_id: clientId(), returnTo: LOGOUT_URI
+            })
         });
+    });
+
+    app.get(SIGNIN_PATH, configured, (req, res) => {
+        res.type('html').send(signInPage());
+    });
+
+    // Ends the web view's session here. The system browser keeps its own Auth0
+    // session, which the page then clears by opening logoutUrl in the sheet.
+    app.get(SIGNOUT_PATH, configured, (req, res) => {
+        req.appSession = undefined;
+        res.type('html').send(signInPage({ signedOut: true }));
     });
 
     app.post('/auth/app/exchange', configured, express.json(), async (req, res) => {
@@ -145,4 +211,4 @@ function mount(app, deps = {}) {
     });
 }
 
-module.exports = { mount, claimsOf, REDIRECT_URI, BINDER_COOKIE, TTL_MS };
+module.exports = { mount, appEntry, claimsOf, APP_MARKER, REDIRECT_URI, LOGOUT_URI, BINDER_COOKIE, TTL_MS };
