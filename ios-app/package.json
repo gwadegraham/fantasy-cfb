@@ -1,0 +1,20 @@
+{
+  "name": "campus-clash-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Capacitor shell that wraps campusclash.io for iOS",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "sync": "cap sync ios",
+    "open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/ios": "^8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2"
+  }
+}
