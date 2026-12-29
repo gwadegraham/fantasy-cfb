@@ -67,10 +67,119 @@
     // A server that predates `sections` gets the panel it always had.
     var LEGACY_SECTIONS = { football: true, basketball: false, captain: true };
 
+    // ---- the iOS app ----------------------------------------------------------
+    //
+    // Its web view has no Web Push, so the Capacitor plugin registers the phone
+    // with Apple and the server sends to that token (modules/apns.js). The
+    // panel is the same; only "this device" is found differently.
+    var TOKEN_KEY = 'cc_apns_token';
+    var TOKEN_WAIT_MS = 15000;
+
+    function isApp() {
+        return /CampusClashApp/.test(navigator.userAgent);
+    }
+
+    // Null in a build of the app that predates the plugin.
+    function appPush() {
+        var cap = window.Capacitor;
+        return (isApp() && cap && cap.Plugins && cap.Plugins.PushNotifications) || null;
+    }
+
+    function storedToken() {
+        try { return window.localStorage.getItem(TOKEN_KEY); } catch (e) { return null; }
+    }
+    function storeToken(token) {
+        try {
+            if (token) window.localStorage.setItem(TOKEN_KEY, token);
+            else window.localStorage.removeItem(TOKEN_KEY);
+        } catch (e) { /* best effort */ }
+    }
+
+    async function appPermitted() {
+        var status = await appPush().checkPermissions();
+        return status.receive === 'granted';
+    }
+
+    // The token arrives as an event, not as register()'s result.
+    async function appToken() {
+        var plugin = appPush();
+        var handles = [];
+        var done;
+        var failed;
+        var answer = new Promise(function (resolve, reject) { done = resolve; failed = reject; });
+        var giveUp = function () { failed(new Error('Apple did not register this phone. Try again.')); };
+        var timer = setTimeout(giveUp, TOKEN_WAIT_MS);
+        try {
+            handles.push(await plugin.addListener('registration', function (t) { done(String(t.value).toLowerCase()); }));
+            handles.push(await plugin.addListener('registrationError', giveUp));
+            await plugin.register();
+            return await answer;
+        } finally {
+            clearTimeout(timer);
+            handles.forEach(function (h) { if (h && h.remove) h.remove(); });
+        }
+    }
+
+    async function subscribeApp(via) {
+        var plugin = appPush();
+        if (!(await appPermitted())) {
+            var asked = await plugin.requestPermissions();
+            if (asked.receive !== 'granted') {
+                throw new Error('Notifications are off. Turn them on in Settings > Notifications > Campus Clash.');
+            }
+        }
+        var token = await appToken();
+        var body = { apns: { token: token } };
+        if (via) body.via = via;
+        var res = await fetch('/users/me/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+            var err = await res.json().catch(function () { return {}; });
+            throw new Error(err.message || 'Could not register this device.');
+        }
+        storeToken(token);
+        markTurnedOffHere(false);
+        return res.json();
+    }
+
+    // Apple can issue a new token (a restore, a new phone from a backup). Swap
+    // it in on page load, but only while the server still holds the old one —
+    // if it does not, alerts were turned off and stay off.
+    async function repairApp() {
+        var old = storedToken();
+        if (!appPush() || !old || turnedOffHere() || !(await appPermitted())) return false;
+        if (await appToken() === old) return false;
+        var state = await getState();
+        if (!state.appConfigured || (state.endpoints || []).indexOf('apns:' + old) === -1) return false;
+        await subscribeApp('open');
+        await fetch('/users/me/push', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: 'apns:' + old })
+        });
+        return true;
+    }
+
+    // A tapped notification opens the page it is about. The plugin holds the
+    // tap until a listener exists, so one added at page load still gets it.
+    function followTaps() {
+        var plugin = appPush();
+        if (!plugin) return;
+        plugin.addListener('pushNotificationActionPerformed', function (action) {
+            var data = action && action.notification && action.notification.data;
+            var url = data && data.url;
+            // Paths on this site only.
+            if (typeof url === 'string' && /^\/(?![\/\\])/.test(url)) window.location.assign(url);
+        });
+    }
+
     // iOS only exposes the Push API to an installed PWA. Both checks matter:
     // `standalone` is the old Safari flag, the media query is the standard one.
     function isStandalone() {
-        return !!(window.navigator.standalone
+        return isApp() || !!(window.navigator.standalone
             || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
     }
 
@@ -84,6 +193,7 @@
     }
 
     function supported() {
+        if (isApp()) return !!appPush();
         return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
     }
 
@@ -128,6 +238,7 @@
     // `via` marks a registration made by the on-open repair, so the server can
     // log it — the only way to see whether WebKit allows it without a tap.
     async function subscribe(vapidPublicKey, via) {
+        if (isApp()) return subscribeApp(via);
         var reg = await registerWorker();
         await navigator.serviceWorker.ready;
 
@@ -175,6 +286,10 @@
     // "Alerts are on for 1 device" on a phone that would never ring again.
     async function thisDeviceEndpoint() {
         try {
+            if (isApp()) {
+                var token = appPush() && storedToken();
+                return token && await appPermitted() ? 'apns:' + token : null;
+            }
             var sw = navigator.serviceWorker;
             var reg = sw && sw.getRegistration ? await sw.getRegistration() : null;
             var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
@@ -204,6 +319,7 @@
     // but no subscription. The guards are the panel's own (see render()).
     async function repairOnOpen() {
         try {
+            if (isApp()) return await repairApp();
             if (!supported() || !isStandalone() || !isPhone()) return false;
             if (Notification.permission !== 'granted' || turnedOffHere()) return false;
             if (await thisDeviceEndpoint()) return false;
@@ -218,9 +334,14 @@
 
     async function unsubscribe() {
         try {
-            var reg = await registerWorker();
-            var sub = await reg.pushManager.getSubscription();
-            if (sub) await sub.unsubscribe();
+            if (isApp()) {
+                storeToken(null);
+                await appPush().unregister();
+            } else {
+                var reg = await registerWorker();
+                var sub = await reg.pushManager.getSubscription();
+                if (sub) await sub.unsubscribe();
+            }
         } catch (e) { /* the server record is what matters; clear it regardless */ }
         markTurnedOffHere(true);
         await fetch('/users/me/push', {
@@ -378,6 +499,8 @@
                 // can't" — otherwise every iPhone reads as unsupported.
                 if (isIOS() && !isStandalone()) {
                     say('Add Campus Clash to your home screen first (Share → Add to Home Screen), then reopen it from there to turn on alerts.', 'info');
+                } else if (isApp()) {
+                    say('Update the Campus Clash app to turn on alerts.', 'info');
                 } else {
                     say('This browser does not support push notifications.', 'info');
                 }
@@ -393,7 +516,7 @@
             try { state = await getState(); }
             catch (e) { return say(e.message, 'error'); }
 
-            if (!state.configured) {
+            if (!(isApp() ? state.appConfigured : state.configured)) {
                 return say('Alerts are not configured on the server yet.', 'info');
             }
 
@@ -598,7 +721,8 @@
 
     async function checkSilent() {
         try {
-            if (!supported() || !isStandalone() || !isPhone()) return;
+            // The app posts no receipts, so there is nothing to judge it by.
+            if (isApp() || !supported() || !isStandalone() || !isPhone()) return;
             if (Notification.permission !== 'granted' || turnedOffHere()) return;
             var now = Date.now();
             if (now - readNum(DISMISS_KEY) < DISMISS_MS) return;
@@ -611,6 +735,7 @@
         } catch (e) { /* diagnostics only */ }
     }
 
+    followTaps();
     var repairing = repairOnOpen();
     repairing.then(checkSilent);
 

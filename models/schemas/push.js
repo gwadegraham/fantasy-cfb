@@ -22,6 +22,17 @@ const {
 // always read with the user, and pruned with them — a dead endpoint (410 Gone
 // from the push service) is deleted by modules/push-notify.js on the next send.
 const pushSubscriptionSchema = new mongoose.Schema({
+    // Unset for a browser. 'apns' for the iOS app, whose `endpoint` is
+    // 'apns:<device token>' and which has no keys (modules/apns.js).
+    kind: {
+        type: String,
+        enum: ['apns']
+    },
+    // Which of Apple's environments last accepted this device's token.
+    apnsEnv: {
+        type: String,
+        enum: ['production', 'sandbox']
+    },
     endpoint: {
         type: String,
         required: true
@@ -29,8 +40,8 @@ const pushSubscriptionSchema = new mongoose.Schema({
     // p256dh + auth are the client's encryption keys. Web Push payloads are
     // encrypted end-to-end, so without these a send is impossible.
     keys: {
-        p256dh: { type: String, required: true },
-        auth: { type: String, required: true }
+        p256dh: { type: String, required: function () { return this.kind !== 'apns'; } },
+        auth: { type: String, required: function () { return this.kind !== 'apns'; } }
     },
     // Free-text UA string, for telling "my phone" from "my laptop" when
     // debugging why one device is silent.
