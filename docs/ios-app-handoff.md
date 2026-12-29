@@ -28,6 +28,7 @@ it over more days is fine; wasting a session is not.
 | For | Start at |
 | --- | --- |
 | Auth0 config and session | `server.js`, `const config` through `app.use(auth(config))` |
+| iOS shell config | `ios-app/capacitor.config.json` |
 | Push storage and routes | `models/schemas/push.js`, `routes/users.js` (`/me/push`) |
 | Push sending | `modules/push-notify.js`, `modules/push-delivery.js` |
 | Push opt-in UI | `public/push-alerts.js` |
@@ -40,8 +41,60 @@ it over more days is fine; wasting a session is not.
 | --- | --- |
 | Research and plan | Done (this file) |
 | Apple Developer Program enrollment | Submitted 28 Dec, individual, **pending Apple's approval** |
-| Xcode 27.3 | Downloading / not yet installed on the build Mac |
-| iOS code in this repo | **None yet.** Nothing in `main` touches iOS, Capacitor or APNs |
+| Build Mac | Personal Mac is **Intel** (i7-9750H, macOS 26.7.3): cannot run Xcode 27 |
+| Xcode 26.6 | Installed and selected (28 Dec). iOS 26.5 Simulator runtime ready |
+| Test iPhone | iOS 27.2.1 |
+| Step 3, the shell | **Done** (28 Dec): Capacitor 8.7.2 in `ios-app/`, builds and runs in the iPhone 17 Simulator |
+| Login in the shell | Doesn't work yet: the Auth0 page opens in Safari, outside the app (step 4) |
+| Step 4, server side | Written (28 Dec): `modules/app-auth.js`, `tests/AppAuth.spec.js` (17 passing) |
+| Step 4, Auth0 setup | Done in dev and prod (28 Dec), including `AUTH0_NATIVE_CLIENT_ID` locally and on Heroku (owner-reported for prod) |
+| Step 4, app side | Not started |
+| Server-side APNs code | None yet |
+
+### Running the shell
+
+- `npm install` then `npm run sync` in `ios-app/`; rerun `sync` after editing
+  `capacitor.config.json`. Uses Swift Package Manager, so no CocoaPods.
+- Build `ios-app/ios/App/App.xcodeproj`, scheme `App`. The first build took
+  about 8 minutes on the Intel Mac.
+- Bundle ID `io.campusclash.app`. It can't change once registered with an App
+  Store Connect upload, so change it before step 5 if wanted.
+- Icon and splash are still Capacitor's placeholders (step 7).
+
+### Sign-in endpoints (step 4, server side)
+
+1. `GET /auth/app/config` returns `authorizeUrl`, `clientId`, `redirectUri`
+   (`io.campusclash.app://callback`) and `scope`.
+2. The app makes a PKCE verifier, S256 challenge and `state`, and opens
+   `authorizeUrl` with `response_type=code` in `@capacitor/browser`.
+3. `@capacitor/app` catches the redirect. The app checks `state`.
+4. The **web view** (not native code, because of the cookie) sends JSON
+   `{ code, codeVerifier }` to `POST /auth/app/exchange` and gets `handoffUrl`.
+5. The web view opens `handoffUrl`: lands on `/standings` signed in, or on `/`
+   if refused. The code works once, for 60 seconds.
+
+All of these answer 404 until `AUTH0_NATIVE_CLIENT_ID` is set.
+
+### Auth0 setup (owner, in both the dev and prod tenants)
+
+1. Applications > Create Application > **Native**.
+2. Allowed Callback URLs: `io.campusclash.app://callback`.
+   Allowed Logout URLs: `io.campusclash.app://logout`.
+3. Connections tab: enable the same ones as the web app (Apple, Google,
+   Username-Password-Authentication).
+4. Advanced > Grant Types: Authorization Code must be on.
+5. Actions > "Post Login Add Metadata": make sure it doesn't skip this client ID.
+6. Set `AUTH0_NATIVE_CLIENT_ID` in `.env` (dev) and in Heroku config vars (prod).
+
+### App side still to do (step 4)
+
+- A way to start sign-in inside the app: today `/` and `/login` leave for Safari.
+- The flow above, registering the `io.campusclash.app` URL scheme.
+- Logout: `/logout` also leaves for Safari, and the system browser keeps its
+  own Auth0 session.
+- Invite links still open and are claimed in Safari; check that is acceptable.
+- Sessions use the library default (1 day idle, 7 days at most). Decide whether
+  that is too short for an app.
 
 ### Enrollment note
 
@@ -53,9 +106,23 @@ purchase, contact Apple Developer Support with the Enrollment ID from the
 purchase email (https://developer.apple.com/contact/). The real site is
 developer.apple.com (with the dot).
 
+## Two-stage toolchain (decided 28 Dec)
+
+Start on the Intel Mac, then readjust in **March 2027**.
+
+- **Now:** Xcode 26.6 (from https://developer.apple.com/download/all/) and
+  **Capacitor 8** (needs Xcode 26+, Node 22+, iOS 15+).
+- **March 2027:** move to Capacitor 9 + Xcode 27 before Apple's April 2027
+  iOS 27 SDK rule, then retest. This needs an Apple silicon or cloud Mac (not yet
+  chosen). A work Mac is available, but check the employer's rules first.
+- **iPhone testing:** expect that Xcode 26.6 can't run directly on iOS 27.2.1
+  (not verified). Test in the Simulator, and on the phone through TestFlight.
+- Where the rest of this file says Capacitor 9 or Xcode 27, read it as the March
+  target.
+
 ## The plan in one paragraph
 
-Wrap the live site (campusclash.io) in a **Capacitor 9** shell and ship it to the
+Wrap the live site (campusclash.io) in a **Capacitor** shell and ship it to the
 league through **TestFlight** first. About **6-8 working days** of build work,
 **$99/year** total cost. A public App Store listing is optional later
 (+1-2 weeks, mostly review rounds). The site is server-rendered EJS, so pointing
@@ -71,8 +138,8 @@ sessions; usage limits can stretch the calendar time.
 | # | Step | Work | Wait | Needs paid membership? |
 | --- | --- | --- | --- | --- |
 | 1 | Enroll in Apple Developer Program (individual) | 30 min | often 1-2 days | - |
-| 2 | Install Xcode 27.x; add the iOS platform + simulator on first launch | 15 min | 1-2 h download | No |
-| 3 | Capacitor 9 shell in a new `ios-app/` folder loading campusclash.io; run in Simulator | 2-3 h | | No |
+| 2 | Install Xcode 26.6; add the iOS platform + simulator on first launch | 15 min | 1-2 h download | No |
+| 3 | Capacitor 8 shell in a new `ios-app/` folder loading campusclash.io; run in Simulator | 2-3 h | | No |
 | 4 | Login: system-browser sign-in + one-time code handoff (see below) | 1-2 days | | No (Simulator) |
 | 5 | Native push: APNs registration in app, sender on the server | 1-2 days | | **Yes** |
 | 6 | Privacy policy page + in-app account deletion | 4-6 h | | No |
@@ -167,8 +234,9 @@ Guidelines last updated 16 Oct 2026.
 ## Next actions
 
 1. Wait for the enrollment confirmation email (contact Apple after 24 h if none).
-2. Finish installing Xcode 27.x; open it once and add the iOS platform.
-3. Start step 3: scaffold `ios-app/` with Capacitor 9 and run it in the Simulator.
+2. Commit and merge the server side, so it deploys.
+3. Step 4, app side. `/` runs `location.replace("/login")`, which redirects to
+   Auth0; Capacitor sends that off-site URL to Safari.
 
 ## Sources (checked 8 and 28 Dec 2026)
 

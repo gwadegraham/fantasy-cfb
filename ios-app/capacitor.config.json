@@ -1,0 +1,9 @@
+{
+  "appId": "io.campusclash.app",
+  "appName": "Campus Clash",
+  "webDir": "www",
+  "backgroundColor": "#101322",
+  "server": {
+    "url": "https://campusclash.io"
+  }
+}
