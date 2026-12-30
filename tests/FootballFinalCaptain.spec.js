@@ -77,14 +77,14 @@ test('the picked Captain: the bonus is named and the headline includes it', asyn
     await manager({ captains: [{ week: 5, teamId: GEORGIA }],
         weeklyScore: [{ week: 4, score: 9, scoreByTeam: [{ teamId: OREGON, score: 9 }, { teamId: GEORGIA, score: 0 }] }] });
     await push.notifyFinals([GAME_ID]);
-    expect(bodies()).toEqual(['+12 pts — Win · 👑 Captain bonus +6 · Alabama 21 – Georgia 24']);
+    expect(bodies()).toEqual(['+12 pts — Win · 👑 Captain bonus +6\nAlabama 21 – Georgia 24']);
 });
 
 test('the multiplier is the league\'s: ×3 adds twice the base', async () => {
     captainMode(true, 3);
     await manager({ captains: [{ week: 5, teamId: GEORGIA }] });
     await push.notifyFinals([GAME_ID]);
-    expect(bodies()[0]).toBe('+18 pts — Win · 👑 Captain bonus +12 · Alabama 21 – Georgia 24');
+    expect(bodies()[0]).toBe('+18 pts — Win · 👑 Captain bonus +12\nAlabama 21 – Georgia 24');
 });
 
 test('no pick: the auto-captain from earlier weeks is the one doubled', async () => {
@@ -146,4 +146,37 @@ test('a Captain pick for a different week is not this week\'s', async () => {
     await manager({ captains: [{ week: 4, teamId: OREGON }, { week: 5, teamId: OREGON }, { week: 6, teamId: GEORGIA }] });
     await push.notifyFinals([GAME_ID]);
     expect(bodies()[0]).not.toContain('Captain');
+});
+
+test('the app gets the score card, a browser only the abbreviations', async () => {
+    const Team = require('../models/team');
+    const apns = require('../modules/apns');
+    await Team.collection.insertMany([{ id: GEORGIA, abbreviation: 'UGA', color: '#ba0c2f', logos: ['https://x/256/61.png'] },
+        { id: BAMA, abbreviation: 'ALA', color: '#9e1b32', logos: ['https://x/256/333.png'] }]);
+    const a = await manager();
+    await Account.updateOne({ _id: a._id }, { $push: { pushSubscriptions: { kind: 'apns', endpoint: 'apns:abc' } } });
+    jest.spyOn(apns, 'isConfigured').mockReturnValue(true);
+    const toApp = jest.spyOn(apns, 'send').mockResolvedValue({ statusCode: 200, env: 'production' });
+    await push.notifyEvents({ [GAME_ID]: [{ type: 'score', side: 'home', delta: 3, homePoints: 24, awayPoints: 21, period: 4, clock: '1:42' }] });
+
+    const web = JSON.parse(webpush.sendNotification.mock.calls[0][1]);
+    expect(web.body).toBe('ALA 21 – UGA 24 · Q4 · 1:42');
+    expect(web.card).toBeUndefined();
+    expect(toApp.mock.calls[0][1].card).toMatchObject({ mine: 'home', home: { abbr: 'UGA', logo: 'https://x/256/61.png' } });
+});
+
+// The live path end to end: recipients, the merged alert, and what is sent.
+test('a go-ahead score sends one alert that expires, with your team in crunch time', async () => {
+    await manager();
+    const at = { homePoints: 24, awayPoints: 21, period: 4, clock: '1:42' };
+    await push.notifyEvents({ [GAME_ID]: [
+        Object.assign({ type: 'score', side: 'home', delta: 3 }, at),
+        Object.assign({ type: 'leadChange', side: 'home' }, at),
+        Object.assign({ type: 'closeGame' }, at)
+    ] });
+    const calls = webpush.sendNotification.mock.calls;
+    expect(calls.map(c => JSON.parse(c[1]).title)).toEqual(['⚡ Go-ahead FG: Georgia', '⏰ Crunch time: Georgia']);
+    expect(calls.map(c => c[2])).toEqual([{ TTL: 900 }, { TTL: 900 }]);
+    // An instruction to the push service, not something the phone needs.
+    expect(JSON.parse(calls[0][1]).ttl).toBeUndefined();
 });

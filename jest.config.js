@@ -839,6 +839,20 @@ module.exports = {
             functions: 100,
             lines: 100
         },
+        "./modules/alert-card.js": {
+            statements: 100,
+            branches: 90,
+            functions: 100,
+            lines: 100
+        },
+        // Names a player on a lock screen from free text, so every way of NOT
+        // being sure has to stay covered.
+        "./modules/play-text.js": {
+            statements: 100,
+            branches: 95,
+            functions: 100,
+            lines: 100
+        },
         // Validates a client-supplied push endpoint that the dyno will later
         // make outbound requests to on every scoring tick, so the https check
         // and the length caps are security properties rather than formatting.

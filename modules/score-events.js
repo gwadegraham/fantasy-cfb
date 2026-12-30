@@ -110,10 +110,10 @@ function detectEvents(prev, next) {
     const homeDelta = nextHome - prevHome;
     const awayDelta = nextAway - prevAway;
     if (homeDelta > 0 && homeDelta !== EXTRA_POINT_DELTA) {
-        events.push({ type: 'score', side: 'home', delta: homeDelta, homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock });
+        events.push({ type: 'score', side: 'home', delta: homeDelta, homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock, lastPlay: next.lastPlay });
     }
     if (awayDelta > 0 && awayDelta !== EXTRA_POINT_DELTA) {
-        events.push({ type: 'score', side: 'away', delta: awayDelta, homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock });
+        events.push({ type: 'score', side: 'away', delta: awayDelta, homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock, lastPlay: next.lastPlay });
     }
 
     // --- leadChange ----------------------------------------------------------
@@ -132,7 +132,8 @@ function detectEvents(prev, next) {
     const wasClose = inCloseWindow(prev.period, parseClockSeconds(prev.clock), prevHome, prevAway);
     const isClose = inCloseWindow(next.period, parseClockSeconds(next.clock), nextHome, nextAway);
     if (isClose && !wasClose) {
-        events.push({ type: 'closeGame', homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock });
+        events.push({ type: 'closeGame', homePoints: nextHome, awayPoints: nextAway, period: next.period, clock: next.clock,
+            possession: next.possession, homeWinProb: next.homeWinProb });
     }
 
     return events;

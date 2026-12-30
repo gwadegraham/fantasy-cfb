@@ -21,7 +21,7 @@ const HOSTS = {
 const TOKEN_LIFE_MS = 50 * 60 * 1000;
 const IDLE_MS = 10 * 1000;
 const REQUEST_MS = 10 * 1000;
-// How long Apple keeps trying a phone that is offline. A day-old score is noise.
+// How long Apple keeps trying a phone that is offline, unless the alert says.
 const EXPIRY_SECONDS = 24 * 60 * 60;
 
 function config() {
@@ -70,22 +70,27 @@ function sessionFor(env) {
 
 // The same payload public/sw.js takes, in Apple's shape. `tag` collapses
 // same-game alerts, as it does on the web.
+//
+// `mutable-content` hands the alert to the app's NotificationService extension
+// before it shows, which draws `card` (modules/alert-card.js) as its picture. A
+// build without the extension shows the text alone.
 function requestBody(payload) {
-    return {
+    return Object.assign({
         aps: {
             alert: { title: payload.title || 'Campus Clash', body: payload.body || '' },
             sound: 'default',
-            'thread-id': payload.tag || 'campus-clash'
+            'thread-id': payload.tag || 'campus-clash',
+            ...(payload.card ? { 'mutable-content': 1 } : {})
         },
         url: payload.url || '/standings',
         type: payload.type || null,
         sid: payload.sid || null
-    };
+    }, payload.card ? { card: payload.card } : {});
 }
 
 // One POST to one environment. Resolves { statusCode, reason }; rejects only
 // when there was no answer at all.
-function post(env, token, payload) {
+function post(env, token, payload, ttl) {
     return new Promise((resolve, reject) => {
         const headers = {
             ':method': 'POST',
@@ -94,7 +99,7 @@ function post(env, token, payload) {
             'apns-topic': config().bundleId,
             'apns-push-type': 'alert',
             'apns-priority': '10',
-            'apns-expiration': String(Math.floor(Date.now() / 1000) + EXPIRY_SECONDS)
+            'apns-expiration': String(Math.floor(Date.now() / 1000) + (ttl || EXPIRY_SECONDS))
         };
         if (payload.tag) headers['apns-collapse-id'] = String(payload.tag).slice(0, 64);
 
@@ -116,16 +121,16 @@ function post(env, token, payload) {
 }
 
 // Sends one alert to one device. `env` is the environment that last worked for
-// it. Resolves { statusCode, env }. Rejects with an Error carrying statusCode,
+// it; `ttl` is how many seconds it stays worth delivering. Resolves { statusCode, env }. Rejects with an Error carrying statusCode,
 // and `gone: true` when the token is dead and should be deleted — never for a
 // fault on our side (bad key, wrong bundle id), which would empty the list.
-async function send(token, payload, { env } = {}) {
+async function send(token, payload, { env, ttl } = {}) {
     const preferred = HOSTS[env] ? env : (process.env.APNS_ENV === 'sandbox' ? 'sandbox' : 'production');
     const order = [preferred, preferred === 'production' ? 'sandbox' : 'production'];
 
     let answer;
     for (const target of order) {
-        answer = await post(target, token, payload);
+        answer = await post(target, token, payload, ttl);
         if (answer.statusCode === 200) return { statusCode: 200, env: target };
         if (answer.reason !== 'BadDeviceToken') break;
     }

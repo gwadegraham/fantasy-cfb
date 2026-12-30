@@ -33,6 +33,7 @@ const webpush = require('web-push');
 const apns = require('./apns');
 const franchiseRepo = require('./franchise-repo');
 const Game = require('../models/game');
+const Team = require('../models/team');
 const { activeSeason } = require('./active-season');
 const seasons = require('./active-season');
 const scoringModule = require('./scoring');
@@ -41,10 +42,16 @@ const { captainFocusWeek, autoCaptainTeamId, captainForWeek, captainWeeklyBonus,
 const captainWeeks = require('./captain-weeks');
 const { isDue, alreadySent, buildCaptainReminderPayload, leadMsFor } = require('./captain-reminder');
 const pushDelivery = require('./push-delivery');
+const { describeScore, twoPointKind } = require('./play-text');
+const { teamInfo, buildCard } = require('./alert-card');
 const { alreadyNoticed, latestRecap, buildRecapNoticePayload } = require('./recap-notice');
 const { isRecapSeason } = require('./weekly-recap');
 const CfpBracket = require('../models/cfpBracket');
 const { internalFetch } = require('./internal-api');
+
+// How long a push service keeps trying a phone that is offline, for alerts about
+// a game in progress. Without it "Crunch time" can land hours after the game.
+const LIVE_TTL_SECONDS = 15 * 60;
 
 // ---- config ----------------------------------------------------------------
 
@@ -128,9 +135,35 @@ function announceMode() {
 // ---- payload building (pure, unit-tested) ----------------------------------
 
 // Scoreline in the conventional away-at-home order, so it reads the way a
-// scoreboard does rather than the way the DB stores it.
+// scoreboard does rather than the way the DB stores it. Abbreviations keep it to
+// one line of a lock screen.
 function scoreline(game, homePoints, awayPoints) {
-    return `${game.awayTeam} ${awayPoints} – ${game.homeTeam} ${homePoints}`;
+    return `${abbrFor(game, 'away')} ${awayPoints} – ${abbrFor(game, 'home')} ${homePoints}`;
+}
+
+// "UGA", or the full name when the game went without attachTeams.
+function abbrFor(game, side) {
+    return (game[side] && game[side].abbr) || teamNameFor(game, side);
+}
+
+// Adds `home` and `away` (modules/alert-card.js teamInfo) to each game: the
+// abbreviations in the text, and the colors and logos on the app's score card.
+// A failed read leaves the games as they were, and the alerts still go out.
+async function attachTeams(games, Model, filter = {}) {
+    const homeId = g => g.homeId != null ? g.homeId : g.homeTeamId;
+    const awayId = g => g.awayId != null ? g.awayId : g.awayTeamId;
+    try {
+        const ids = [...new Set(games.flatMap(g => [homeId(g), awayId(g)]).filter(id => id != null))];
+        const docs = await Model.find(Object.assign({}, filter, { id: { $in: ids } }),
+            { id: 1, abbreviation: 1, color: 1, logos: 1, _id: 0 }).lean();
+        const byId = new Map(docs.map(t => [Number(t.id), t]));
+        for (const g of games) {
+            g.home = teamInfo(byId.get(Number(homeId(g))), g.homeTeam);
+            g.away = teamInfo(byId.get(Number(awayId(g))), g.awayTeam);
+        }
+    } catch (e) {
+        console.log(`Push: could not read teams for alerts: ${e && e.message}`);
+    }
 }
 
 // "Q3 · 4:12", or just "Q3" between periods when CFBD withholds the clock, or
@@ -138,7 +171,8 @@ function scoreline(game, homePoints, awayPoints) {
 function clockLabel(period, clock) {
     if (typeof period !== 'number') return '';
     const q = period > 4 ? `OT${period - 4}` : `Q${period}`;
-    return clock ? `${q} · ${clock}` : q;
+    // CFBD pads the minutes: "02:00".
+    return clock ? `${q} · ${String(clock).replace(/^0(?=\d:)/, '')}` : q;
 }
 
 // Signed points for a lock screen: "+6", "−2".
@@ -161,10 +195,17 @@ function teamNameFor(game, side) {
 // not landed yet, 8 is a two-point conversion. Anything unrecognised — most
 // often two scores landing inside one 10-second tick — falls back to the
 // generic wording rather than guessing wrong out loud.
-function scoreLabel(delta) {
+function scoreLabel(delta, lastPlay) {
     if (delta === 6 || delta === 7 || delta === 8) return { emoji: '🏈', verb: 'touchdown' };
     if (delta === 3) return { emoji: '🎯', verb: 'field goal' };
-    if (delta === 2) return { emoji: '🛡️', verb: 'safety' };
+    // Two points are far more often a conversion than a safety (101 to 24 in the
+    // 2026 season's play text), so only the text decides.
+    if (delta === 2) {
+        const kind = twoPointKind(lastPlay);
+        if (kind === 'safety') return { emoji: '🛡️', verb: 'safety' };
+        if (kind === 'conversion') return { emoji: '🏈', verb: 'two-point conversion' };
+        return { emoji: '🏈', verb: 'scored 2 points' };
+    }
     // Unreachable from the live path — modules/score-events.js suppresses a
     // one-point delta before it ever becomes an event. Kept so this function is
     // correct on its own terms for any caller, rather than silently mislabelling
@@ -176,21 +217,28 @@ function scoreLabel(delta) {
 // Turn a detected event into notification text. `tag` collapses same-game
 // notifications on the device so a busy game replaces its own banner instead of
 // stacking six of them.
-function buildPayload(event, game) {
+//
+// `teamIds`: the teams in this game the reader rosters. Only crunch time uses it.
+function buildPayload(event, game, teamIds = []) {
     const line = scoreline(game, event.homePoints, event.awayPoints);
     const when = clockLabel(event.period, event.clock);
     const suffix = when ? ` · ${when}` : '';
     const url = `/game/${game.id}`;
+    const card = extra => buildCard(game, Object.assign(
+        { homePoints: event.homePoints, awayPoints: event.awayPoints, status: when, mine: event.side }, extra));
 
     if (event.type === 'score') {
         const team = teamNameFor(game, event.side);
-        const { emoji, verb } = scoreLabel(event.delta);
+        const { emoji, verb } = scoreLabel(event.delta, event.lastPlay);
+        const how = describeScore(event.lastPlay, event.delta, event.clock);
         return {
             type: 'score',
             title: `${emoji} ${team} ${verb}`,
-            body: `${line}${suffix}`,
+            body: `${line}${suffix}${how ? `\n${how}` : ''}`,
+            card: card(),
             url,
-            tag: `game-${game.id}`
+            tag: `game-${game.id}`,
+            ttl: LIVE_TTL_SECONDS
         };
     }
     if (event.type === 'leadChange') {
@@ -199,20 +247,103 @@ function buildPayload(event, game) {
             type: 'leadChange',
             title: `⚡ ${team} takes the lead`,
             body: `${line}${suffix}`,
+            card: card(leadNote(event, game)),
             url,
-            tag: `game-${game.id}`
+            tag: `game-${game.id}`,
+            ttl: LIVE_TTL_SECONDS
         };
     }
     if (event.type === 'closeGame') {
+        const side = crunchSide(event, teamIds, game.homeId, game.awayId);
         return {
             type: 'closeGame',
-            title: '⏰ Crunch time',
-            body: `${line}${suffix}`,
+            title: `⏰ Crunch time${crunchTeams(game, teamIds)}`,
+            body: [`${line}${suffix}`, crunchDetail(event, game, teamIds)].filter(Boolean).join('\n'),
+            card: card({ mine: side, note: winChance(event, game, side) }),
             url,
-            tag: `game-${game.id}`
+            tag: `game-${game.id}`,
+            ttl: LIVE_TTL_SECONDS
         };
     }
     return null;
+}
+
+// A score that also took the lead, as ONE alert. Sent separately, the second
+// replaces the first on the phone, so the manager is buzzed twice and left with
+// the one that doesn't say who scored.
+function buildGoAheadPayload(score, game) {
+    const base = buildPayload(score, game);
+    const { verb } = scoreLabel(score.delta, score.lastPlay);
+    const team = teamNameFor(game, score.side);
+    const short = GO_AHEAD_LABEL[verb];
+    return Object.assign(base, {
+        type: 'leadChange',
+        title: short ? `⚡ Go-ahead ${short}: ${team}` : `⚡ ${team} takes the lead`,
+        card: base.card && Object.assign(base.card, leadNote(score, game))
+    });
+}
+
+// Short enough to keep the title on one line.
+const GO_AHEAD_LABEL = {
+    touchdown: 'TD', 'field goal': 'FG', safety: 'safety', 'two-point conversion': '2-pt conversion'
+};
+
+function leadNote(event, game) {
+    return { note: `${abbrFor(game, event.side)} leads`, tone: 'gold' };
+}
+
+// The alerts ONE manager gets for a tick's events in one game.
+function payloadsFor(events, game, user, teamIds) {
+    const mine = events.filter(e => {
+        // A `score` or `leadChange` is about one specific side. Only tell a
+        // manager when the side in question is THEIR team — otherwise rostering
+        // the opponent means being notified that you are losing, which is not
+        // what was asked for.
+        if (e.side && !teamIds.includes(e.side === 'home' ? game.homeId : game.awayId)) return false;
+        return wantsType(user, e.type);
+    });
+    const goAhead = mine.find(e => e.type === 'leadChange');
+    const winner = goAhead && mine.find(e => e.type === 'score' && e.side === goAhead.side);
+    return mine
+        .filter(e => !(winner && e === goAhead))
+        .map(e => e === winner ? buildGoAheadPayload(e, game) : buildPayload(e, game, teamIds))
+        .filter(Boolean);
+}
+
+// ": Georgia", or ": both your teams" for a manager who rosters both sides.
+function crunchTeams(game, teamIds, homeId = game.homeId, awayId = game.awayId) {
+    const home = teamIds.includes(homeId), away = teamIds.includes(awayId);
+    if (home && away) return ': both your teams';
+    if (!home && !away) return '';
+    return `: ${home ? game.homeTeam : game.awayTeam}`;
+}
+
+// "ALA ball · UGA 71% to win · On ESPN". Each part only when known.
+// The odds are for the manager's own team, or the favorite when they have both.
+function crunchSide(event, teamIds, homeId, awayId) {
+    const home = teamIds.includes(homeId), away = teamIds.includes(awayId);
+    if (home !== away) return home ? 'home' : 'away';
+    if (typeof event.homeWinProb === 'number') return event.homeWinProb >= 0.5 ? 'home' : 'away';
+    return event.awayPoints > event.homePoints ? 'away' : 'home';
+}
+
+// "UGA 80% to win", or '' when CFBD sent no odds.
+function winChance(event, game, side) {
+    if (typeof event.homeWinProb !== 'number') return '';
+    const prob = side === 'home' ? event.homeWinProb : 1 - event.homeWinProb;
+    // Never 0 or 100: the game is still being played.
+    return `${abbrFor(game, side)} ${Math.min(99, Math.max(1, Math.round(prob * 100)))}% to win`;
+}
+
+function crunchDetail(event, game, teamIds) {
+    const parts = [];
+    if (event.possession === 'home' || event.possession === 'away') {
+        parts.push(`${abbrFor(game, event.possession)} ball`);
+    }
+    const odds = winChance(event, game, crunchSide(event, teamIds, game.homeId, game.awayId));
+    if (odds) parts.push(odds);
+    if (game.outlet) parts.push(`On ${game.outlet}`);
+    return parts.join(' · ');
 }
 
 // Final-result text for ONE manager's rostered team, including what the game
@@ -240,11 +371,27 @@ function buildFinalPayload(game, teamName, explain, captainBonus) {
     else title = won ? `✅ ${teamName} won` : `❌ ${teamName} lost`;
 
     const captain = bonus ? ` · 👑 Captain bonus ${signedPts(bonus)}` : '';
-    const body = total > 0
-        ? `+${total} pts${labels ? ` — ${labels}` : ''}${captain} · ${scoreline(game, game.homePoints, game.awayPoints)}`
-        : `No points · ${scoreline(game, game.homePoints, game.awayPoints)}`;
+    const body = finalBody(total > 0 ? `+${total} pts${labels ? ` — ${labels}` : ''}${captain}` : 'No points',
+        scoreline(game, game.homePoints, game.awayPoints));
 
-    return { type: 'final', title, body, url: `/game/${game.id}`, tag: `final-${game.id}` };
+    // Per team: a manager rostering BOTH sides gets two finals, and one tag would
+    // let the second replace the first on the device.
+    return { type: 'final', title, body, card: finalCard(game, isHome, Math.max(0, total), bonus), url: `/game/${game.id}`, tag: `final-${game.id}-${isHome ? game.homeId : game.awayId}` };
+}
+
+// The points, then the score: on its own line when both would not fit on one,
+// so a wrap never lands in the middle of the score.
+function finalBody(points, line) {
+    return `${points}${points.length + line.length > 40 ? '\n' : ' · '}${line}`;
+}
+
+function finalCard(game, isHome, total, bonus) {
+    return buildCard(game, {
+        homePoints: game.homePoints, awayPoints: game.awayPoints, status: 'Final',
+        note: total ? `${signedPts(total)} pts` : 'No points',
+        tone: total > 0 ? 'good' : total < 0 ? 'bad' : '',
+        captain: !!bonus, mine: isHome ? 'home' : 'away'
+    });
 }
 
 // ---- recipients -------------------------------------------------------------
@@ -306,7 +453,11 @@ async function rememberApnsEnv(userId, endpoint, apnsEnv) {
 // Push a payload to every device a manager has registered. A subscription the
 // push service rejects as gone (404/410) is deleted — that is the normal end of
 // life for one, e.g. the manager removed the home-screen icon.
-async function sendToUser(user, payload) {
+//
+// `ttl` (seconds) limits how long the push service keeps trying. It is an
+// instruction to the service, so it is not part of what the phone receives.
+// `card` goes to the app only: a browser has nothing to draw it with.
+async function sendToUser(user, { ttl, card, ...payload }) {
     const web = applyVapid();
     const app = apns.isConfigured();
     // Only the devices whose channel has its keys, so an unconfigured one is
@@ -340,12 +491,13 @@ async function sendToUser(user, payload) {
             const message = Object.assign({}, payload, { sid: row.sendId });
             let res;
             if (sub.kind === 'apns') {
-                res = await apns.send(sub.endpoint.slice('apns:'.length), message, { env: sub.apnsEnv });
+                res = await apns.send(sub.endpoint.slice('apns:'.length), Object.assign({}, message, { card }), { env: sub.apnsEnv, ttl });
                 if (res.env !== sub.apnsEnv) await rememberApnsEnv(user._id, sub.endpoint, res.env);
             } else {
                 res = await webpush.sendNotification(
                     { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
-                    JSON.stringify(message)
+                    JSON.stringify(message),
+                    ttl ? { TTL: ttl } : undefined
                 );
             }
             sent++;
@@ -423,8 +575,9 @@ async function notifyEvents(eventsByGameId) {
     try {
         const games = await Game.find(
             { id: { $in: gameIds } },
-            { id: 1, homeId: 1, awayId: 1, homeTeam: 1, awayTeam: 1 }
+            { id: 1, homeId: 1, awayId: 1, homeTeam: 1, awayTeam: 1, outlet: 1 }
         ).lean();
+        await attachTeams(games, Team);
 
         for (const game of games) {
             const events = eventsByGameId[game.id] || eventsByGameId[String(game.id)] || [];
@@ -432,19 +585,8 @@ async function notifyEvents(eventsByGameId) {
             const recipients = await recipientsFor(game, season);
             if (!recipients.length) continue;
 
-            for (const event of events) {
-                const payload = buildPayload(event, game);
-                if (!payload) continue;
-                for (const { user, teamIds } of recipients) {
-                    // A `score` or `leadChange` is about one specific side. Only
-                    // tell a manager when the side in question is THEIR team —
-                    // otherwise rostering the opponent means being notified that
-                    // you are losing, which is not what was asked for.
-                    if (event.side) {
-                        const sideId = event.side === 'home' ? game.homeId : game.awayId;
-                        if (!teamIds.includes(sideId)) continue;
-                    }
-                    if (!wantsType(user, payload.type)) continue;
+            for (const { user, teamIds } of recipients) {
+                for (const payload of payloadsFor(events, game, user, teamIds)) {
                     const res = await sendToUser(user, payload);
                     sent += res.sent;
                 }
@@ -472,6 +614,7 @@ async function notifyFinals(gameIds) {
 
     try {
         const games = await Game.find({ id: { $in: ids } }).lean();
+        await attachTeams(games, Team);
         const cfgCache = new Map();
         // Shared by getRankingsForGame and getBracketForGame — they use
         // distinct key prefixes, so one Map serves both.
@@ -551,16 +694,22 @@ function hoopsClockLabel(period, clock) {
 // Live-event text. Tags carry a `hoops-` prefix: a CBBD game id can equal a
 // CFBD one, and a shared tag would let a basketball banner replace a football
 // one on the device.
-function buildHoopsPayload(event, game) {
+function buildHoopsPayload(event, game, teamIds = []) {
     const when = hoopsClockLabel(event.period, event.clock);
     const suffix = when ? ` · ${when}` : '';
     const url = `/hoops/game/${game.id}`;
     if (event.type === 'tipoff') {
-        return { type: 'hoopsTipoff', title: '🏀 Tip-off', body: `${game.awayTeam} at ${game.homeTeam}${suffix}`, url, tag: `hoops-game-${game.id}` };
+        return { type: 'hoopsTipoff', title: '🏀 Tip-off', body: `${game.awayTeam} at ${game.homeTeam}${suffix}`,
+            card: buildCard(game, { status: 'Tip-off', mine: crunchSide({}, teamIds, Number(game.homeTeamId), Number(game.awayTeamId)) }), url, tag: `hoops-game-${game.id}`, ttl: LIVE_TTL_SECONDS };
     }
     if (event.type === 'closeGame') {
-        return { type: 'hoopsCloseGame', title: '⏰ Crunch time',
-            body: `${scoreline(game, event.homePoints, event.awayPoints)}${suffix}`, url, tag: `hoops-game-${game.id}` };
+        const tv = ((game.broadcasts || [])[0] || {}).name;
+        return { type: 'hoopsCloseGame',
+            title: `⏰ Crunch time${crunchTeams(game, teamIds, Number(game.homeTeamId), Number(game.awayTeamId))}`,
+            body: `${scoreline(game, event.homePoints, event.awayPoints)}${suffix}${tv ? `\nOn ${tv}` : ''}`,
+            card: buildCard(game, { homePoints: event.homePoints, awayPoints: event.awayPoints, status: when, note: tv ? `On ${tv}` : '',
+                mine: crunchSide(event, teamIds, Number(game.homeTeamId), Number(game.awayTeamId)) }),
+            url, tag: `hoops-game-${game.id}`, ttl: LIVE_TTL_SECONDS };
     }
     return null;
 }
@@ -583,11 +732,11 @@ function buildHoopsFinalPayload(game, teamName, explain, captainBonus) {
     const labels = ((explain && explain.matched) || []).map(m => m.label).join(' + ');
     const line = scoreline(game, game.homePoints, game.awayPoints);
     const captain = bonus ? ` · 👑 Captain bonus ${signedPts(bonus)}` : '';
-    const body = total === 0 ? `No points · ${line}` : `${signedPts(total)} pts${labels ? ` — ${labels}` : ''}${captain} · ${line}`;
+    const body = finalBody(total === 0 ? 'No points' : `${signedPts(total)} pts${labels ? ` — ${labels}` : ''}${captain}`, line);
     return { type: 'hoopsFinal', title: won ? `✅ ${teamName} won` : `❌ ${teamName} lost`,
         // Per team: a manager rostering BOTH sides gets two finals, and one
         // tag would let the second replace the first on the device.
-        body, url: `/hoops/game/${game.id}`, tag: `hoops-final-${game.id}-${isHome ? game.homeTeamId : game.awayTeamId}` };
+        body, card: finalCard(game, isHome, total, bonus), url: `/hoops/game/${game.id}`, tag: `hoops-final-${game.id}-${isHome ? game.homeTeamId : game.awayTeamId}` };
 }
 
 // Managers in every basketball league who roster a team in this game, in that
@@ -625,6 +774,14 @@ async function hoopsRecipientsFor(game) {
     return out;
 }
 
+// HoopsTeam is one doc per team per season.
+async function attachHoopsTeams(games) {
+    const HoopsTeam = require('../models/hoopsTeam');
+    for (const season of new Set(games.map(g => g.season))) {
+        await attachTeams(games.filter(g => g.season === season), HoopsTeam, { season });
+    }
+}
+
 // Claim one alert type on one game, atomically: true for the caller that set
 // it, false for every caller after. This is the once-per-game guarantee.
 async function claimHoopsAlert(gameId, type) {
@@ -647,22 +804,24 @@ async function notifyHoopsEvents(eventsByGameId) {
     try {
         const HoopsGame = require('../models/hoopsGame');
         const games = await HoopsGame.find({ id: { $in: gameIds } },
-            { id: 1, season: 1, homeTeamId: 1, awayTeamId: 1, homeTeam: 1, awayTeam: 1, _id: 0 }).lean();
+            { id: 1, season: 1, homeTeamId: 1, awayTeamId: 1, homeTeam: 1, awayTeam: 1, broadcasts: 1, _id: 0 }).lean();
+        await attachHoopsTeams(games);
         for (const game of games) {
             const events = eventsByGameId[game.id] || eventsByGameId[String(game.id)] || [];
             if (!events.length) continue;
             const recipients = await hoopsRecipientsFor(game);
             if (!recipients.length) continue;
             for (const event of events) {
-                const payload = buildHoopsPayload(event, game);
-                if (!payload) continue;
+                if (!buildHoopsPayload(event, game)) continue;
                 if (!(await claimHoopsAlert(game.id, event.type))) continue;
-                // Live text is the same in every league, so a manager in two
-                // basketball leagues hears it once.
+                // A manager in two basketball leagues hears it once, about the
+                // teams they have in either.
                 const told = new Set();
                 for (const { user } of recipients) {
                     if (told.has(String(user._id))) continue;
                     told.add(String(user._id));
+                    const teamIds = recipients.filter(r => String(r.user._id) === String(user._id)).flatMap(r => r.teamIds);
+                    const payload = buildHoopsPayload(event, game, teamIds);
                     if (!wantsType(user, payload.type)) continue;
                     sent += (await sendToUser(user, payload)).sent;
                 }
@@ -689,6 +848,7 @@ async function notifyHoopsFinals(gameIds) {
         const { seasonModeWeeks, isModeGame } = require('./hoops-modes');
         const hoopsCaptain = require('./hoops-captain');
         const games = await HoopsGame.find({ id: { $in: ids } }).lean();
+        await attachHoopsTeams(games);
         const cfgCache = new Map();
         const modeWeeks = new Map();
         for (const game of games) {
@@ -793,6 +953,11 @@ async function notifyCaptainLocks(nowMs) {
     return out;
 }
 
+// A reminder is no use once the pick has locked, so the push service stops trying then.
+function secondsUntil(lockMs, nowMs) {
+    return Math.max(60, Math.floor((lockMs - nowMs) / 1000));
+}
+
 async function notifyFootballCaptainLocks(now) {
     const season = activeSeason('football');
     if (season == null) return { sent: 0, due: 0, skipped: 'no active season' };
@@ -890,7 +1055,7 @@ async function notifyFootballCaptainLocks(now) {
                 autoPick: toTeam(autoId)
             });
 
-            const res = await sendToUser(user, payload);
+            const res = await sendToUser(user, Object.assign(payload, { ttl: secondsUntil(focus.first, now) }));
             sent += res.sent;
 
             // Recorded only when a device actually took it. A manager whose only
@@ -1002,7 +1167,7 @@ async function notifyHoopsCaptainLocks(now) {
                     currentPick: toTeam(pickedId), autoPick: toTeam(autoId),
                     league, sport: 'basketball'
                 });
-                const res = await sendToUser(user, payload);
+                const res = await sendToUser(user, Object.assign(payload, { ttl: secondsUntil(focus.lockAt, now) }));
                 sent += res.sent;
                 if (res.sent) {
                     try {
@@ -1229,6 +1394,6 @@ module.exports = {
     isAllowedRecipient,
     isRestricted,
     // exported for reuse/tests:
-    buildPayload, buildFinalPayload, scoreline, clockLabel, scoreLabel, wantsType, allowlist, rawRecipientIds, recipientsFor, explainForTeam,
+    buildPayload, buildGoAheadPayload, payloadsFor, buildFinalPayload, scoreline, clockLabel, scoreLabel, wantsType, allowlist, rawRecipientIds, recipientsFor, explainForTeam,
     hoopsClockLabel, buildHoopsPayload, buildHoopsFinalPayload, hoopsRecipientsFor, claimHoopsAlert
 };

@@ -90,7 +90,7 @@ describe('live alerts', () => {
     test('crunch time reads as a scoreline with the half and clock', async () => {
         await hoopsFranchise(await account('Ann'), [DUKE]);
         await push.notifyHoopsEvents({ [GAME_ID]: [close] });
-        expect(sends()[0]).toMatchObject({ type: 'hoopsCloseGame', title: '⏰ Crunch time', body: 'Texas 66 – Duke 70 · H2 · 3:12' });
+        expect(sends()[0]).toMatchObject({ type: 'hoopsCloseGame', title: '⏰ Crunch time: Duke', body: 'Texas 66 – Duke 70 · H2 · 3:12' });
     });
 
     // 130 basketball team ids are also football team ids. A football roster
@@ -207,7 +207,7 @@ describe('finals', () => {
         await push.notifyHoopsFinals([GAME_ID]);
         const byTo = Object.fromEntries(sends().map(s => [s.to, s]));
         expect(byTo[to('Ann')]).toMatchObject({ type: 'hoopsFinal', title: '✅ Duke won', url: `/hoops/game/${GAME_ID}`, tag: `hoops-final-${GAME_ID}-${DUKE}` });
-        expect(byTo[to('Ann')].body).toMatch(new RegExp(`^\\+${annPaid} pts .* · Texas 70 – Duke 80$`));
+        expect(byTo[to('Ann')].body).toMatch(new RegExp(`^\\+${annPaid} pts .*\\nTexas 70 – Duke 80$`));
         expect(byTo[to('Bo')].title).toBe('❌ Texas lost');
     });
 
@@ -267,7 +267,7 @@ describe('a final for the manager\'s Captain', () => {
         const base = scored.scoreByTeam[0].score;
         expect(scored.captainBonus).toBe(base);                       // ×2: the bonus is one more base
         await push.notifyHoopsFinals([GAME_ID]);
-        expect(sends()[0].body).toMatch(new RegExp(`^\\+${base * 2} pts .* · 👑 Captain bonus \\+${base} · Texas 70 – Duke 80$`));
+        expect(sends()[0].body).toMatch(new RegExp(`^\\+${base * 2} pts .* · 👑 Captain bonus \\+${base}\\nTexas 70 – Duke 80$`));
     });
 
     test('the default Captain counts when the manager never picked', async () => {

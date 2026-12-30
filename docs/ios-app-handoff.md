@@ -169,8 +169,22 @@ Owner setup and testing (29 Dec):
 - `public/push-alerts.js` uses the Capacitor plugin when it runs in the app, and
   opens the alert's page on tap. A build without the plugin says to update.
 - Registering a phone removes it from any other account.
-- The app posts no delivery receipts, so the admin card shows its sends as
-  unconfirmed and there is no "alerts aren't reaching this phone" banner.
+- The app reports taps but not arrivals, so the admin card shows untapped sends
+  as unconfirmed and there is no "alerts aren't reaching this phone" banner.
+- Live-game alerts expire after 15 minutes, Captain reminders at the lock.
+- Score cards: `modules/alert-card.js` adds a `card` to app alerts. Two
+  extensions in `ios-app/ios/App/` use it, so they need a new app build:
+  `NotificationService` draws the card and attaches the team's logo (the small
+  Lock Screen picture) and the card; `NotificationContent` shows the card on a
+  long press. If anything fails, the alert still shows as text.
+- Their bundle IDs are `io.campusclash.app.NotificationService` and
+  `.NotificationContent`. Version and build number are set once, on the project,
+  because all three must match.
+- `NotificationContent` must link `UserNotificationsUI.framework` explicitly, or
+  it crashes on launch and the card area is blank.
+- `xcrun simctl push` skips these extensions. Send to the Simulator's own token
+  through APNs sandbox instead. The logo thumbnail doesn't draw there (tried on
+  iOS 26.5); check it on a phone.
 - `npm install` in `ios-app/` is needed for `@capacitor/push-notifications`.
 - Specs: `tests/Apns.spec.js`, `tests/PushAlertsApp.spec.js`.
 

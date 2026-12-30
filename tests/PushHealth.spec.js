@@ -14,6 +14,11 @@ const send = (hoursAgo, extra = {}) => Object.assign(
 const got = (hoursAgo) => send(hoursAgo, { receivedAt: new Date(NOW - hoursAgo * H + 1000) });
 
 describe('deviceHealth', () => {
+    test('a device that only reports taps is never called silent', () => {
+        const rows = [send(1), send(2), send(3), got(4)];
+        expect(deviceHealth(rows, { nowMs: NOW, tapsOnly: true }).status).toBe('unproven');
+    });
+
     test('nothing sent is idle', () => {
         expect(deviceHealth([], { nowMs: NOW }).status).toBe('idle');
         expect(deviceHealth(null, { nowMs: NOW }).status).toBe('idle');

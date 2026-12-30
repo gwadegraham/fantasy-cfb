@@ -91,6 +91,14 @@ afterEach(() => jest.restoreAllMocks());
 // ---- the sender -------------------------------------------------------------
 
 describe('apns.send', () => {
+    test('stops trying when the alert says it is stale', async () => {
+        const secs = () => Number(requests[requests.length - 1].headers['apns-expiration']) - Math.floor(Date.now() / 1000);
+        await apns.send(TOKEN, {}, { ttl: 900 });
+        expect(Math.abs(secs() - 900)).toBeLessThanOrEqual(2);
+        await apns.send(TOKEN, {});
+        expect(Math.abs(secs() - 86400)).toBeLessThanOrEqual(2);
+    });
+
     test('posts the alert to production with a signed provider token', async () => {
         const out = await apns.send(TOKEN, { title: 'T', body: 'B', url: '/game/1', tag: 'game-1', type: 'score', sid: 's1' });
 
@@ -265,6 +273,16 @@ describe('sending to the app', () => {
         const row = await PushLog.findOne({ sendId: requests[0].body.sid }).lean();
         expect(row).toMatchObject({ status: 'accepted', statusCode: 200, deviceLabel: 'iPhone · App' });
         expect((await devices(acct))[1].apnsEnv).toBe('production');
+    });
+
+    test('three alerts nobody tapped do not make the app look broken', async () => {
+        const acct = await manager('Trevor', [appSub()]);
+        const subs = await devices(acct);
+        const now = Date.now();
+        await PushLog.create([1, 2, 3, 4].map(h => ({ kind: 'send', accountId: acct._id, device: delivery.deviceKey(subs[0].endpoint),
+            status: 'accepted', at: new Date(now - h * 3600000), expireAt: new Date(now + 1e9),
+            receivedAt: h === 4 ? new Date(now) : undefined })));
+        expect((await delivery.summarize(acct._id, subs)).devices[0].health.status).toBe('unproven');
     });
 
     test('remembers the sandbox for an Xcode build', async () => {
